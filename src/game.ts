@@ -294,21 +294,12 @@ export class GameScreen {
     }, { passive: false });
 
     this.canvas.addEventListener('pointerdown', (e) => {
-      if (e.button === 1) {
-        e.preventDefault();
-        this.camAnchor = null;
-        this.panning = true;
-        this.panStart = { x: e.clientX, y: e.clientY, ox: this.transform.ox, oy: this.transform.oy };
-        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
-        return;
-      }
       if (e.button !== 0) return;
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
-      if (!me || !me.alive) return;
       if (this.selectMode === 'picking') {
         const belt = this.nearestBelt(wx, wy);
-        if (belt) {
+        if (belt && me && me.alive) {
           if (me.waypoints.length === 0) {
             this.pickedBelt = belt;
             this.selectMode = 'confirming';
@@ -319,15 +310,24 @@ export class GameScreen {
             this.selectMode = 'off';
           }
           this.updateSelHint();
+          return;
         }
-        return;
+        // no asteroid under the cursor: fall through to pan
       }
-      const d = Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale);
-      if (d <= SPRITE_W_PX / 2 + 8) {
-        this.dragging = true;
-        this.dragBelt = null;
-        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+      if (me && me.alive) {
+        const d = Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale);
+        if (d <= SPRITE_W_PX / 2 + 8) {
+          this.dragging = true;
+          this.dragBelt = null;
+          try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+          return;
+        }
       }
+      // left-drag on empty space pans the view
+      this.camAnchor = null;
+      this.panning = true;
+      this.panStart = { x: e.clientX, y: e.clientY, ox: this.transform.ox, oy: this.transform.oy };
+      try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     });
     this.canvas.addEventListener('pointermove', (e) => {
       if (this.panning && this.panStart) {

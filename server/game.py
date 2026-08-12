@@ -166,6 +166,7 @@ class Ship:
     alive: bool = True
     waypoints: List[Tuple[float, float]] = field(default_factory=list)
     pending_dest: Optional[Tuple[float, float]] = None
+    pending_prev_heading: Optional[float] = None
     target_id: Optional[str] = None
     switch_ticks: int = 0
     fire_ticks: int = 0
@@ -210,18 +211,28 @@ class Game:
     # ---------- commands ----------
 
     def apply_pending(self, ship_id: str, raw_waypoint) -> bool:
-        """Set or clear the unconfirmed destination shown to all players."""
+        """Set or clear the unconfirmed destination shown to all players.
+
+        While pending, the ship pre-rotates toward the destination; clearing
+        (cancel) rotates it back to the previous heading.
+        """
         ship = self.ships.get(ship_id)
         if ship is None or not ship.alive:
             return False
         if raw_waypoint is None:
+            if ship.pending_dest is not None and ship.pending_prev_heading is not None:
+                ship.heading = ship.pending_prev_heading
             ship.pending_dest = None
+            ship.pending_prev_heading = None
             return True
         try:
             bx, by = snap_to_belt(float(raw_waypoint[0]), float(raw_waypoint[1]), self.belts)
         except (TypeError, ValueError, IndexError):
             return False
+        if ship.pending_dest is None:
+            ship.pending_prev_heading = ship.heading
         ship.pending_dest = (bx, by)
+        ship.heading = math.atan2(by - ship.y, bx - ship.x)
         return True
 
     def apply_cmd(self, ship_id: str, raw_waypoints: Sequence) -> bool:
@@ -250,6 +261,7 @@ class Game:
                 return False
             ship.waypoints = wps
             ship.pending_dest = None
+            ship.pending_prev_heading = None
             return True
         # destination is locked: only prefix truncation or append
         if len(wps) >= 1 and wps == old[:len(wps)]:
@@ -300,7 +312,7 @@ class Game:
             ship.y += math.sin(ship.heading) * move
         else:
             ship.speed = max(0.0, ship.speed - ACCEL * dt)
-            if ship.speed <= 0.0:
+            if ship.speed <= 0.0 and ship.pending_dest is None:
                 ship.heading = math.pi / 4.0  # rest orientation: 45 deg
             move = ship.speed * dt
             ship.x += math.cos(ship.heading) * move

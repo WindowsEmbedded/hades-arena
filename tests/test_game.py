@@ -252,6 +252,25 @@ class DestinationRuleTest(unittest.TestCase):
         self.assertTrue(self.g.apply_pending("1", None))
         self.assertIsNone(self.ship.pending_dest)
 
+    def test_pending_pre_rotates_toward_destination_and_back(self):
+        self.ship.heading = math.pi / 4.0
+        belt = self.belts[0]
+        self.g.apply_pending("1", [belt["x"], belt["y"]])
+        expected = math.atan2(belt["y"] - self.ship.y, belt["x"] - self.ship.x)
+        self.assertAlmostEqual(self.ship.heading, expected, places=5)
+        # cancel rotates back to the previous heading
+        self.g.apply_pending("1", None)
+        self.assertAlmostEqual(self.ship.heading, math.pi / 4.0, places=5)
+        self.assertIsNone(self.ship.pending_dest)
+        self.assertIsNone(self.ship.pending_prev_heading)
+
+    def test_confirm_clears_pending_without_restore(self):
+        belt = self.belts[0]
+        self.g.apply_pending("1", [belt["x"], belt["y"]])
+        self.g.apply_cmd("1", [[belt["x"], belt["y"]]])
+        self.assertIsNone(self.ship.pending_dest)
+        self.assertIsNone(self.ship.pending_prev_heading)
+
     def test_new_destination_after_arrival(self):
         self.g.apply_cmd("1", [self.b1])
         self.ship.waypoints = []  # arrived
