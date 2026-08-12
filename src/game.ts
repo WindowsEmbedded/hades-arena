@@ -587,6 +587,15 @@ export class GameScreen {
         topOffset = r;
       }
 
+      // center dot
+      ctx.beginPath();
+      ctx.arc(x, y, 3, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
       // HP bar (fixed pixel size)
       const bw = 40;
       const bh = 4;
