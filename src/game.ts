@@ -573,7 +573,7 @@ export class GameScreen {
     for (const b of this.map.belts) {
       const sx = this.toScreenX(b.x);
       const sy = this.toScreenY(b.y);
-      const r = Math.max(4, 26 * this.transform.scale);
+      const r = Math.max(3, 14 * this.transform.scale);
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fillStyle = '#79849b';
