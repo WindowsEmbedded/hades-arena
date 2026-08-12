@@ -223,7 +223,8 @@ class Ship:
     switch_ticks: int = 0
     fire_ticks: int = 0
     laser_ramp: float = 0.0
-    dual_ramps: Dict[str, float] = field(default_factory=dict)
+    dual_ramps: List[float] = field(default_factory=lambda: [0.0, 0.0])
+    damage_mult: float = 1.0
     death_order: Optional[int] = None
 
 
@@ -462,7 +463,7 @@ class Game:
             if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
                 if ship.weapon == "mass_battery":
                     foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
-                    dmg = w["dps"] * w["interval"]
+                    dmg = w["dps"] * w["interval"] * ship.damage_mult
                     for f in foes:
                         self._apply_damage(f, dmg)
                         self.events.append({"kind": "shot", "from": ship.id,
@@ -472,39 +473,35 @@ class Game:
                     foes = self._enemies_in_range(ship, w)
                     extras = sum(1 for f in foes if f.id != tgt.id)
                     dmg = (w["dps"] + w["add_dps_per_target"]
-                           * min(w["max_extra_targets"], extras)) * w["interval"]
+                           * min(w["max_extra_targets"], extras)) * w["interval"] * ship.damage_mult
                     self._apply_damage(tgt, dmg)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
                 elif ship.weapon == "dual_laser":
-                    # two beams; damage only ramps while BOTH beams are active
+                    # two beams; ramps persist as long as 2+ enemies stay in range
                     foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
-                    current = {f.id for f in foes}
-                    for tid in list(ship.dual_ramps):
-                        if tid not in current:
-                            del ship.dual_ramps[tid]
-                    if len(foes) == 2:
-                        for f in foes:
-                            ramp = ship.dual_ramps.get(f.id, 0.0)
-                            dmg = self._ramp_dps(ramp, w["ramp"]) * w["interval"]
-                            ship.dual_ramps[f.id] = ramp + w["interval"]
+                    if len(foes) >= 2:
+                        for i, f in enumerate(foes[:2]):
+                            ramp = ship.dual_ramps[i]
+                            dmg = self._ramp_dps(ramp, w["ramp"]) * w["interval"] * ship.damage_mult
+                            ship.dual_ramps[i] = ramp + w["interval"]
                             self._apply_damage(f, dmg)
                             self.events.append({"kind": "shot", "from": ship.id,
                                                 "to": f.id, "weapon": ship.weapon})
                     else:
-                        ship.dual_ramps.clear()
+                        ship.dual_ramps = [0.0, 0.0]
                         for f in foes:
-                            dmg = w["ramp"][0][1] * w["interval"]  # base stage
+                            dmg = w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base stage
                             self._apply_damage(f, dmg)
                             self.events.append({"kind": "shot", "from": ship.id,
                                                 "to": f.id, "weapon": ship.weapon})
                 else:
                     if ship.weapon == "laser":
                         dps = self._laser_dps(ship)
-                        dmg = dps * w["interval"]
+                        dmg = dps * w["interval"] * ship.damage_mult
                         ship.laser_ramp += w["interval"]
                     else:
-                        dmg = w["dps"] * w["interval"]
+                        dmg = w["dps"] * w["interval"] * ship.damage_mult
                     self._apply_damage(tgt, dmg)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
@@ -555,8 +552,10 @@ class Game:
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any]) -> float:
         if ship.weapon == "laser":
-            return 158.0 * w["interval"]  # base ramp stage against missiles
-        return w["dps"] * w["interval"]
+            return 158.0 * w["interval"] * ship.damage_mult  # base ramp stage
+        if ship.weapon == "dual_laser":
+            return w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base ramp stage
+        return w["dps"] * w["interval"] * ship.damage_mult
 
     def _missile_owner(self, ms: Missile) -> Optional[int]:
         ship = self.ships.get(ms.from_id)
@@ -705,7 +704,8 @@ class Game:
                 "alive": s.alive,
                 "target_id": s.target_id,
                 "laser_ramp": round(s.laser_ramp, 2),
-                "dual_ramps": {k: round(v, 2) for k, v in s.dual_ramps.items()},
+                "dual_ramps": [round(v, 2) for v in s.dual_ramps],
+                "damage_mult": s.damage_mult,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })

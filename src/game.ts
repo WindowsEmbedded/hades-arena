@@ -55,7 +55,8 @@ interface ShipSnap {
   waypoints: Array<[number, number]>;
   pending_dest: [number, number] | null;
   laser_ramp: number;
-  dual_ramps: Record<string, number>;
+  dual_ramps: number[];
+  damage_mult: number;
 }
 
 interface ShotEvent {
@@ -144,7 +145,8 @@ interface RenderShip {
   playerId: number;
   targetId: string | null;
   laserRamp: number;
-  dualRamps: Record<string, number>;
+  dualRamps: number[];
+  damageMult: number;
 }
 
 interface Beam {
@@ -529,7 +531,8 @@ export class GameScreen {
           pendingDest: s.pending_dest,
           playerId: s.player_id, targetId: s.target_id,
           laserRamp: s.laser_ramp || 0,
-          dualRamps: s.dual_ramps || {},
+          dualRamps: s.dual_ramps || [0, 0],
+          damageMult: s.damage_mult || 1,
         };
         this.ships.set(s.id, rs);
       }
@@ -544,7 +547,8 @@ export class GameScreen {
       rs.playerId = s.player_id;
       rs.targetId = s.target_id;
       rs.laserRamp = s.laser_ramp || 0;
-      rs.dualRamps = s.dual_ramps || {};
+      rs.dualRamps = s.dual_ramps || [0, 0];
+      rs.damageMult = s.damage_mult || 1;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -588,14 +592,15 @@ export class GameScreen {
     let weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
     if (me && me.alive && weapon) {
       const w = weapon;
+      const mult = me.damageMult || 1;
       if (me.weapon === 'laser' || me.weapon === 'dual_laser') {
         const ramp = w.ramp || [];
         const rampTime = me.weapon === 'laser'
           ? me.laserRamp
-          : Math.max(0, ...Object.values(me.dualRamps));
-        const dps = rampDps(rampTime, ramp);
+          : Math.max(0, ...me.dualRamps);
+        const dps = rampDps(rampTime, ramp) * mult;
         const stage = ramp.filter(([at]) => rampTime >= at).length;
-        weaponLine += `<br>升档 ${stage}/${ramp.length} · ${dps} DPS · 单次 ${(dps * w.interval).toFixed(1)}`;
+        weaponLine += `<br>升档 ${stage}/${ramp.length} · ${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(1)}`;
       } else if (me.weapon === 'barrage') {
         let extras = 0;
         if (w.addDpsPerTarget && w.maxExtraTargets) {
@@ -605,15 +610,15 @@ export class GameScreen {
           }
           extras = Math.min(w.maxExtraTargets, extras);
         }
-        const dps = (w.dps || 0) + (w.addDpsPerTarget || 0) * extras;
+        const dps = ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
         const perShot = dps * w.interval;
-        weaponLine += `<br>${dps} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
+        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
       } else if (me.weapon === 'battery') {
-        const dps = w.dps || 0;
-        weaponLine += `<br>${dps} DPS · 单次 ${(dps * w.interval).toFixed(0)}`;
+        const dps = (w.dps || 0) * mult;
+        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}`;
       } else if (me.weapon === 'mass_battery') {
-        const dps = w.dps || 0;
-        weaponLine += `<br>${dps} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
+        const dps = (w.dps || 0) * mult;
+        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
       }
     }
     let travelLine = '';

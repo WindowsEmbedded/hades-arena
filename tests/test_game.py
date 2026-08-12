@@ -362,6 +362,33 @@ class DualLaserTest(unittest.TestCase):
         self.assertAlmostEqual(b.hp, 10000.0 - 566.0 * 6.0, places=1)
 
 
+class DualLaserRampTest(unittest.TestCase):
+    def test_ramp_persists_when_target_dies_but_two_remain(self):
+        g = make_game(["dual_laser", "battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (-100.0, 0.0)])
+        for i in range(2, 5):
+            g.ships[str(i)].fire_ticks = 10 ** 9
+        b, c, d = g.ships["2"], g.ships["3"], g.ships["4"]
+        for _ in range(60):  # 3s: beams on B and C reach stage 1 (ramp 3.0)
+            g.update()
+        d_hp_before = d.hp
+        b.hp = 0.0  # B dies; C and D remain -> ramps must not reset
+        for _ in range(5):  # one more shot at tick 64
+            g.update()
+        # re-targeted beam (now on D) keeps the stage-1 ramp: 840 * 0.2
+        self.assertAlmostEqual(d_hp_before - d.hp, 840.0 * 0.2, places=1)
+
+
+class DamageMultTest(unittest.TestCase):
+    def test_damage_multiplier_applies(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        g.ships["1"].damage_mult = 2.0
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(g.ships["2"].hp, 10000.0 - 704.0 * 0.5 * 2.0, places=1)
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles
