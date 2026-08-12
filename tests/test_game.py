@@ -298,6 +298,51 @@ class ParkingTest(unittest.TestCase):
         self.assertAlmostEqual(ship.y, belt["y"] - game.PARK_OFFSET_AU, delta=10.0)
 
 
+class MissileTest(unittest.TestCase):
+    def test_dart_hits_and_kills_target(self):
+        # rocket-launcher target does not intercept missiles
+        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        b = g.ships["2"]
+        for _ in range(300):
+            g.update()
+            if not b.alive:
+                break
+        self.assertFalse(b.alive)
+        self.assertTrue(any(e["kind"] == "missile_hit" for e in g.events))
+
+    def test_missile_moves_toward_target(self):
+        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (1000.0, 0.0)])
+        g.ships["1"].fire_ticks = 0
+        g.update()
+        dart = next(ms for ms in g.missiles if ms.weapon == "dart_launcher")
+        self.assertAlmostEqual(dart.x, 12.5, places=1)  # 250 AU/s * 0.05s
+
+    def test_battery_ignores_missile_while_attacking_ship(self):
+        g = make_game(["battery", "battery", "rocket_launcher"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (300.0, 0.0)])
+        for _ in range(40):
+            g.update()
+        self.assertTrue(any(e["kind"] == "missile_hit" for e in g.events))
+        self.assertFalse(any(e["kind"] == "missile_destroyed" for e in g.events))
+
+    def test_battery_intercepts_dart_when_idle(self):
+        g = make_game(["battery", "dart_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        for _ in range(400):
+            g.update()
+        self.assertTrue(any(e["kind"] == "missile_destroyed" for e in g.events))
+        self.assertFalse(any(e["kind"] == "missile_hit" for e in g.events))
+        self.assertAlmostEqual(g.ships["1"].hp, 10000.0)  # dart never reached the ship
+
+    def test_rocket_suppression_damage(self):
+        g = make_game(["battery", "rocket_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        ms = game.Missile(id=1, from_id="2", x=0.0, y=50.0, dest_x=0.0, dest_y=50.0,
+                          weapon="rocket_launcher", speed=250.0, damage=9850.0,
+                          blast=1200.0, hp=1000.0, suppression_damage=2500.0,
+                          suppression_blast=80.0)
+        g._destroy_missile(ms, g.ships["2"])
+        self.assertAlmostEqual(g.ships["1"].hp, 10000.0 - 2500.0)
+
+
 class MovementSpeedTest(unittest.TestCase):
     def test_crossing_the_map_takes_about_90s(self):
         centers = [game.hex_center(q, r) for q, r, _k in game.sector_centers()]

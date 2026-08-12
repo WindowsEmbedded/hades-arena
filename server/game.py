@@ -51,6 +51,19 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "interval_ticks": 4, "max_targets": 1, "switch_ticks": 0,
         "ramp": ((0.0, 158.0), (3.0, 356.0), (6.0, 2000.0)),
     },
+    "dart_launcher": {
+        "label": "达特发射器",
+        "range": 1500.0, "interval": 10.0, "interval_ticks": 200,
+        "max_targets": 1, "switch_ticks": 0,
+        "missile": {"speed": 250.0, "damage": 18000.0, "blast": 600.0, "hp": 250.0},
+    },
+    "rocket_launcher": {
+        "label": "火箭发射器",
+        "range": 3800.0, "interval": 6.0, "interval_ticks": 120,
+        "max_targets": 1, "switch_ticks": 0,
+        "missile": {"speed": 250.0, "damage": 9850.0, "blast": 1200.0, "hp": 1000.0,
+                    "suppression": {"damage": 2500.0, "blast": 80.0}},
+    },
 }
 
 PLAYER_COLORS = [
@@ -198,6 +211,23 @@ class Ship:
     death_order: Optional[int] = None
 
 
+@dataclass
+class Missile:
+    id: int
+    from_id: str
+    x: float
+    y: float
+    dest_x: float
+    dest_y: float
+    weapon: str
+    speed: float
+    damage: float
+    blast: float
+    hp: float
+    suppression_damage: float = 0.0
+    suppression_blast: float = 0.0
+
+
 class Game:
     def __init__(
         self,
@@ -217,6 +247,8 @@ class Game:
         self.circle_next_radius = max(CIRCLE_MIN_RADIUS, CIRCLE_RADIUS_0 - CIRCLE_SHRINK_AMOUNT)
         self.circle_next_shrink_at = CIRCLE_SHRINK_INTERVAL
         self.circle_shrinks_done = 0
+        self.missiles: List[Missile] = []
+        self._missile_id = 0
         self._spawn(players, spawn_positions)
 
     def _spawn(self, players, spawn_positions) -> None:
@@ -313,6 +345,7 @@ class Game:
         for ship in self.ships.values():
             if ship.alive:
                 self._combat(ship, dt)
+        self._update_missiles(dt)
         self._resolve_deaths()
         self._apply_circle()
         self._resolve_deaths()
@@ -389,8 +422,17 @@ class Game:
                 ship.target_id = foes[0].id
 
         # fire
-        if ship.target_id is not None and ship.fire_ticks <= 0:
-            tgt = self.ships.get(ship.target_id)
+        if ship.fire_ticks <= 0:
+            if "missile" in w:
+                # launcher: fire a missile at the current target (if any)
+                tgt = self.ships.get(ship.target_id) if ship.target_id else None
+                if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+                    self._launch_missile(ship, tgt, w)
+                    ship.fire_ticks = w["interval_ticks"]
+                return
+            # regular weapon: keep attacking its ship target; missiles are only
+            # intercepted when the weapon is idle (no ship target in range)
+            tgt = self.ships.get(ship.target_id) if ship.target_id else None
             if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
                 if ship.weapon == "mass_battery":
                     foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
@@ -410,9 +452,82 @@ class Game:
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
                 ship.fire_ticks = w["interval_ticks"]
+            else:
+                # idle: intercept the nearest hostile missile in range
+                hostile = [
+                    ms for ms in self.missiles
+                    if self._missile_owner(ms) != ship.player_id
+                    and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
+                ]
+                if hostile:
+                    ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
+                    ms.hp -= self._damage_per_shot(ship, w)
+                    self.events.append({"kind": "shot", "from": ship.id,
+                                        "to": f"m{ms.id}", "weapon": ship.weapon,
+                                        "to_x": ms.x, "to_y": ms.y})
+                    if ms.hp <= 0:
+                        if ms in self.missiles:
+                            self.missiles.remove(ms)
+                        self._destroy_missile(ms, ship)
+                    ship.fire_ticks = w["interval_ticks"]
 
     def _apply_damage(self, target: Ship, dmg: float) -> None:
         target.hp -= dmg
+
+    def _damage_per_shot(self, ship: Ship, w: Dict[str, Any]) -> float:
+        if ship.weapon == "laser":
+            return 158.0 * w["interval"]  # base ramp stage against missiles
+        return w["dps"] * w["interval"]
+
+    def _missile_owner(self, ms: Missile) -> Optional[int]:
+        ship = self.ships.get(ms.from_id)
+        return ship.player_id if ship else None
+
+    def _launch_missile(self, ship: Ship, tgt: Ship, w: Dict[str, Any]) -> None:
+        ms = w["missile"]
+        self._missile_id += 1
+        self.missiles.append(Missile(
+            id=self._missile_id,
+            from_id=ship.id,
+            x=ship.x, y=ship.y,
+            dest_x=tgt.x, dest_y=tgt.y,
+            weapon=ship.weapon,
+            speed=ms["speed"], damage=ms["damage"], blast=ms["blast"], hp=ms["hp"],
+            suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
+            suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
+        ))
+        self.events.append({"kind": "missile_launch", "from": ship.id,
+                            "to": tgt.id, "weapon": ship.weapon})
+
+    def _update_missiles(self, dt: float) -> None:
+        remaining: List[Missile] = []
+        for ms in self.missiles:
+            dx, dy = ms.dest_x - ms.x, ms.dest_y - ms.y
+            d = math.hypot(dx, dy)
+            step = ms.speed * dt
+            if d <= step:
+                ms.x, ms.y = ms.dest_x, ms.dest_y
+                self._explode_missile(ms)
+            else:
+                ms.x += dx / d * step
+                ms.y += dy / d * step
+                remaining.append(ms)
+        self.missiles = remaining
+
+    def _explode_missile(self, ms: Missile) -> None:
+        self.events.append({"kind": "missile_hit", "x": ms.dest_x, "y": ms.dest_y,
+                            "weapon": ms.weapon, "from": ms.from_id})
+        for ship in self.ships.values():
+            if ship.alive and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast:
+                self._apply_damage(ship, ms.damage)
+
+    def _destroy_missile(self, ms: Missile, shooter: Ship) -> None:
+        self.events.append({"kind": "missile_destroyed", "x": ms.x, "y": ms.y,
+                            "weapon": ms.weapon})
+        if ms.suppression_damage > 0:
+            for ship in self.ships.values():
+                if ship.alive and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast:
+                    self._apply_damage(ship, ms.suppression_damage)
 
     def _resolve_deaths(self) -> None:
         for ship in self.ships.values():
@@ -521,6 +636,13 @@ class Game:
             "time_left": round(max(0.0, MATCH_SECONDS - self.elapsed), 2),
             "ships": ships,
             "events": events,
+            "missiles": [
+                {"id": ms.id, "from": ms.from_id,
+                 "x": round(ms.x, 1), "y": round(ms.y, 1),
+                 "dest_x": round(ms.dest_x, 1), "dest_y": round(ms.dest_y, 1),
+                 "weapon": ms.weapon}
+                for ms in self.missiles
+            ],
             "circle": {
                 "x": CIRCLE_CENTER[0],
                 "y": CIRCLE_CENTER[1],
