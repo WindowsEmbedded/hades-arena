@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'dart_launcher' | 'rocket_launcher';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -60,6 +60,13 @@ export const WEAPONS: Record<WeaponKey, {
     interval: 0.2,
     maxTargets: 2,
     ramp: [[0, 566], [3, 840], [6, 2264]],
+  },
+  pulse: {
+    label: '脉冲',
+    dps: 1500,
+    range: 120,
+    interval: 12,
+    maxTargets: 1,
   },
   dart_launcher: {
     label: '达特发射器',

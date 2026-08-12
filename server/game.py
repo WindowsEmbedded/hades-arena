@@ -63,6 +63,11 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "interval_ticks": 4, "max_targets": 2, "switch_ticks": 0,
         "ramp": ((0.0, 566.0), (3.0, 840.0), (6.0, 2264.0)),
     },
+    "pulse": {
+        "label": "脉冲",
+        "dps": 1500.0, "range": 120.0, "interval": 12.0,
+        "interval_ticks": 240, "max_targets": 1, "switch_ticks": 0,
+    },
     "dart_launcher": {
         "label": "达特发射器",
         "range": 234.0, "interval": 10.0, "interval_ticks": 200,
@@ -285,6 +290,8 @@ class Game:
             color = PLAYER_COLORS[(p.id - 1) % len(PLAYER_COLORS)]
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
+            if ship.weapon == "pulse":
+                ship.fire_ticks = WEAPONS["pulse"]["interval_ticks"]  # first shot after 12s
             self.ships[ship.id] = ship
 
     # ---------- commands ----------
@@ -490,6 +497,15 @@ class Game:
                         for _tid, obj in targets:
                             dmg = w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base stage
                             self._apply_target_damage(ship, obj, dmg)
+                elif ship.weapon == "pulse":
+                    # AOE: every enemy ship in range takes the full pulse damage (missiles excluded)
+                    foes = self._enemies_in_range(ship, w)
+                    if foes:
+                        dmg = w["dps"] * w["interval"] * ship.damage_mult
+                        for f in foes:
+                            self._apply_damage(f, dmg)
+                            self.events.append({"kind": "shot", "from": ship.id,
+                                                "to": f.id, "weapon": ship.weapon})
                 else:
                     if ship.weapon == "laser":
                         dps = self._laser_dps(ship)

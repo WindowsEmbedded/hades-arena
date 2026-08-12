@@ -412,6 +412,28 @@ class MissileMultiTargetTest(unittest.TestCase):
         self.assertGreater(ms["max_hp"], 0)
 
 
+class PulseTest(unittest.TestCase):
+    def test_pulse_aoe_hits_all_enemies_in_range_every_12s(self):
+        g = make_game(["pulse", "battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (-100.0, 0.0)])
+        for i in range(2, 5):
+            g.ships[str(i)].fire_ticks = 10 ** 9
+        for _ in range(239):  # 11.95s: not fired yet
+            g.update()
+        for i in range(2, 5):
+            self.assertEqual(g.ships[str(i)].hp, 10000.0)
+        g.update()  # 12s: pulse fires
+        for i in range(2, 5):
+            self.assertAlmostEqual(g.ships[str(i)].hp, 10000.0 - 18000.0, places=1)
+
+    def test_pulse_damage_equals_dps_times_interval(self):
+        g = make_game(["pulse", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        for _ in range(240):
+            g.update()
+        self.assertAlmostEqual(g.ships["2"].hp, 10000.0 - 1500.0 * 12.0, places=1)
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles

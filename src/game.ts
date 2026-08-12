@@ -615,7 +615,7 @@ export class GameScreen {
         const dps = ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
         const perShot = dps * w.interval;
         weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
-      } else if (me.weapon === 'battery') {
+      } else if (me.weapon === 'battery' || me.weapon === 'pulse') {
         const dps = (w.dps || 0) * mult;
         weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}`;
       } else if (me.weapon === 'mass_battery') {
