@@ -58,7 +58,9 @@ interface ShipSnap {
   dual_ramps: number[];
   damage_mult: number;
   fire_ticks: number;
-  shield_active: boolean;
+  shield: string;
+  shield_phase: string;
+  shield_timer: number;
 }
 
 interface ShotEvent {
@@ -161,7 +163,9 @@ interface RenderShip {
   dualRamps: number[];
   damageMult: number;
   fireTicks: number;
-  shieldActive: boolean;
+  shieldType: string;
+  shieldPhase: string;
+  shieldTimer: number;
 }
 
 interface Beam {
@@ -252,6 +256,11 @@ export class GameScreen {
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', (e) => {
+      if (e.ctrlKey && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        this.send({ type: 'activate_shield' });
+        return;
+      }
       if (e.key === 'F2') {
         e.preventDefault();
         this.handleF2();
@@ -556,7 +565,9 @@ export class GameScreen {
           dualRamps: s.dual_ramps || [0, 0],
           damageMult: s.damage_mult || 1,
           fireTicks: s.fire_ticks || 0,
-          shieldActive: s.shield_active || false,
+          shieldType: s.shield || 'none',
+          shieldPhase: s.shield_phase || 'ready',
+          shieldTimer: s.shield_timer || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -574,7 +585,9 @@ export class GameScreen {
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
       rs.fireTicks = s.fire_ticks || 0;
-      rs.shieldActive = s.shield_active || false;
+      rs.shieldType = s.shield || 'none';
+      rs.shieldPhase = s.shield_phase || 'ready';
+      rs.shieldTimer = s.shield_timer || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -654,6 +667,15 @@ export class GameScreen {
         weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
       }
     }
+    let shieldLine = '';
+    if (me && me.alive && me.shieldType !== 'none') {
+      const st = me.shieldPhase === 'active'
+        ? `激活 ${me.shieldTimer.toFixed(1)}s`
+        : me.shieldPhase === 'cooling'
+          ? `冷却 ${me.shieldTimer.toFixed(1)}s`
+          : '可用（Ctrl+S）';
+      shieldLine = `<br>护盾 ${st}`;
+    }
     let travelLine = '';
     if (me && me.alive && me.waypoints.length > 0) {
       let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;
@@ -662,7 +684,7 @@ export class GameScreen {
       }
       travelLine = `<br>到达剩余 ${remain.toFixed(1)}s`;
     }
-    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}${travelLine}`;
+    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}${shieldLine}${travelLine}`;
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
     let countdown = '';
@@ -1018,7 +1040,7 @@ export class GameScreen {
       ctx.stroke();
 
       // alpha shield visual (blue arcs) while active
-      if (rs.shieldActive && this.shieldSprite) {
+      if (rs.shieldPhase === 'active' && this.shieldSprite) {
         const sd = 76;
         ctx.save();
         ctx.globalAlpha = 0.9;

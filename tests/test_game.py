@@ -443,34 +443,50 @@ class PulseTest(unittest.TestCase):
 
 
 class ShieldTest(unittest.TestCase):
-    def test_alpha_shield_absorbs_all_damage_while_active(self):
+    def test_alpha_shield_starts_ready_and_needs_activation(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
+                      shields=["none", "alpha"])
+        b = g.ships["2"]
+        self.assertEqual(b.shield_phase, "ready")
+        self.assertFalse(g.activate_shield("1"))  # ship 1 has no shield
+        self.assertTrue(g.activate_shield("2"))
+        self.assertEqual(b.shield_phase, "active")
+
+    def test_alpha_shield_absorbs_damage_while_active(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
                       shields=["none", "alpha"])
         g.ships["2"].fire_ticks = 10 ** 9
         b = g.ships["2"]
+        g.activate_shield("2")
         for _ in range(10):
             g.update()
         self.assertEqual(b.hp, 10000.0)  # shield absorbed the shot
-        self.assertTrue(b.shield_active)
 
-    def test_alpha_shield_cycle(self):
+    def test_alpha_shield_expires_then_cools_down(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 500.0)],
                       shields=["alpha", "none"])
         b = g.ships["1"]
+        g.activate_shield("1")
         for _ in range(400):  # 20s: shield expires
             g.update()
-        self.assertFalse(b.shield_active)
-        for _ in range(1200):  # +60s: recharged
+        self.assertEqual(b.shield_phase, "cooling")
+        self.assertFalse(g.activate_shield("1"))  # cannot reactivate while cooling
+        # damage is no longer absorbed during cooldown
+        g._apply_damage(b, 100.0)
+        self.assertEqual(b.hp, 10000.0 - 100.0)
+        for _ in range(1200):  # +60s: ready again
             g.update()
-        self.assertTrue(b.shield_active)
+        self.assertEqual(b.shield_phase, "ready")
+        self.assertTrue(g.activate_shield("1"))
 
     def test_snapshot_has_shield_fields(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
                       shields=["alpha", "none"])
+        g.activate_shield("1")
         snap = g.snapshot()
         s1 = next(x for x in snap["ships"] if x["id"] == "1")
         self.assertEqual(s1["shield"], "alpha")
-        self.assertTrue(s1["shield_active"])
+        self.assertEqual(s1["shield_phase"], "active")
         self.assertGreater(s1["shield_timer"], 0)
 
 

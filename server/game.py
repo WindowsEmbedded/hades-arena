@@ -239,7 +239,7 @@ class Ship:
     dual_ramps: List[float] = field(default_factory=lambda: [0.0, 0.0])
     damage_mult: float = 1.0
     shield: str = "none"
-    shield_active: bool = False
+    shield_phase: str = "ready"  # ready | active | cooling
     shield_ticks: int = 0
     death_order: Optional[int] = None
 
@@ -302,9 +302,8 @@ class Game:
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
             ship.shield = getattr(p, "shield", "none")
-            if ship.shield in SHIELDS:
-                ship.shield_active = True
-                ship.shield_ticks = round(SHIELDS[ship.shield]["duration"] / TICK_DT)
+            ship.shield_phase = "ready"
+            ship.shield_ticks = 0
             if ship.weapon == "pulse":
                 ship.fire_ticks = WEAPONS["pulse"]["interval_ticks"]  # first shot after 12s
             self.ships[ship.id] = ship
@@ -579,7 +578,7 @@ class Game:
         ship.parked_slot = None
 
     def _apply_damage(self, target: Ship, dmg: float) -> None:
-        if target.shield_active and target.shield in SHIELDS:
+        if target.shield_phase == "active" and target.shield in SHIELDS:
             return  # alpha shield: code-level invincibility while active
         target.hp -= dmg
 
@@ -669,15 +668,27 @@ class Game:
 
     def _update_shields(self, dt: float) -> None:
         for ship in self.ships.values():
-            if not ship.alive or ship.shield not in SHIELDS:
+            if not ship.alive or ship.shield not in SHIELDS or ship.shield_phase == "ready":
                 continue
             ship.shield_ticks -= 1
             if ship.shield_ticks <= 0:
-                ship.shield_active = not ship.shield_active
-                cfg = SHIELDS[ship.shield]
-                ship.shield_ticks = round(
-                    (cfg["duration"] if ship.shield_active else cfg["recharge"]) / TICK_DT
-                )
+                if ship.shield_phase == "active":
+                    ship.shield_phase = "cooling"
+                    ship.shield_ticks = round(SHIELDS[ship.shield]["recharge"] / TICK_DT)
+                else:  # cooling finished
+                    ship.shield_phase = "ready"
+                    ship.shield_ticks = 0
+
+    def activate_shield(self, ship_id: str) -> bool:
+        """Player-activated shield; only works when the shield is ready."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.shield not in SHIELDS:
+            return False
+        if ship.shield_phase != "ready":
+            return False
+        ship.shield_phase = "active"
+        ship.shield_ticks = round(SHIELDS[ship.shield]["duration"] / TICK_DT)
+        return True
 
     def _resolve_deaths(self) -> None:
         for ship in self.ships.values():
@@ -778,7 +789,7 @@ class Game:
                 "laser_ramp": round(s.laser_ramp, 2),
                 "fire_ticks": s.fire_ticks,
                 "shield": s.shield,
-                "shield_active": s.shield_active,
+                "shield_phase": s.shield_phase,
                 "shield_timer": round(s.shield_ticks * TICK_DT, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
