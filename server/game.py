@@ -90,6 +90,16 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
         "duration": 20.0,   # Blue Star EffectDurationx10BS 200 / 10
         "recharge": 60.0,   # Blue Star ActivationDelayBLS 60
     },
+    "impulse": {
+        "label": "脉冲护盾",
+        "duration": 45.0,       # EffectDurationx10BS 450 / 10
+        "recharge": 60.0,       # ActivationDelayBLS 60 (CD counts from activation)
+        "strength": 6390.0,     # ShieldStrengthPvP lv15
+        "impulse_range": 80.0,  # ImpulseRange 800 / 10
+        "impulse_dps": 2400.0,  # ImpulseDPS_PVP lv15
+        "impulse_seconds": 10.0,  # ImpulseDuration: impulse phase length
+        "speed_boost": 3.0,       # 300% speed while in the impulse phase
+    },
 }
 
 PLAYER_COLORS = [
@@ -240,7 +250,11 @@ class Ship:
     damage_mult: float = 1.0
     shield: str = "none"
     shield_phase: str = "ready"  # ready | active | cooling
-    shield_ticks: int = 0
+    shield_ticks: int = 0       # effect remaining while active
+    shield_impulse_ticks: int = 0  # impulse phase remaining (impulse shield)
+    shield_cd_ticks: int = 0    # cooldown remaining, counted from activation
+    shield_hp: float = 0.0      # impulse shield strength remaining
+    speed_mult: float = 1.0     # impulse speed boost while in the impulse phase
     death_order: Optional[int] = None
 
 
@@ -410,7 +424,7 @@ class Game:
             if d <= braking:
                 ship.speed = max(0.0, ship.speed - ACCEL * dt)
             else:
-                ship.speed = min(MAX_SPEED, ship.speed + ACCEL * dt)
+                ship.speed = min(MAX_SPEED * ship.speed_mult, ship.speed + ACCEL * dt)
             ship.heading = math.atan2(dy, dx)
             move = ship.speed * dt
             ship.x += math.cos(ship.heading) * move
@@ -578,8 +592,19 @@ class Game:
         ship.parked_slot = None
 
     def _apply_damage(self, target: Ship, dmg: float) -> None:
-        if target.shield_phase == "active" and target.shield in SHIELDS:
-            return  # alpha shield: code-level invincibility while active
+        if target.shield_phase in ("impulse", "active") and target.shield in SHIELDS:
+            if target.shield == "alpha":
+                return  # code-level invincibility while active
+            # impulse shield: absorb up to its strength
+            absorbed = min(target.shield_hp, dmg)
+            target.shield_hp -= absorbed
+            if target.shield_hp <= 0:
+                target.shield_phase = "cooling"  # shield broken; cd keeps counting
+                target.shield_ticks = 0
+                target.speed_mult = 1.0
+            dmg -= absorbed
+            if dmg <= 0:
+                return
         target.hp -= dmg
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any]) -> float:
@@ -670,24 +695,59 @@ class Game:
         for ship in self.ships.values():
             if not ship.alive or ship.shield not in SHIELDS or ship.shield_phase == "ready":
                 continue
-            ship.shield_ticks -= 1
-            if ship.shield_ticks <= 0:
-                if ship.shield_phase == "active":
+            ship.shield_cd_ticks -= 1
+            if ship.shield_cd_ticks <= 0:
+                ship.shield_phase = "ready"
+                ship.shield_ticks = 0
+                ship.shield_impulse_ticks = 0
+                ship.shield_cd_ticks = 0
+                ship.speed_mult = 1.0
+                continue
+            if ship.shield_phase == "impulse":
+                ship.shield_ticks -= 1
+                ship.shield_impulse_ticks -= 1
+                if ship.shield_impulse_ticks <= 0 or ship.speed <= 0.5:
+                    # impulse phase ends (boost done, or stopped moving)
+                    ship.shield_phase = "active"
+                    ship.speed_mult = 1.0
+                    if ship.shield_ticks <= 0:
+                        ship.shield_phase = "cooling"
+                else:
+                    cfg = SHIELDS[ship.shield]
+                    foes = [
+                        s for s in self.ships.values()
+                        if s.alive and s.player_id != ship.player_id
+                        and _dist(ship.x, ship.y, s.x, s.y) <= cfg["impulse_range"]
+                    ]
+                    dmg = cfg["impulse_dps"] * dt
+                    for f in foes:
+                        self._apply_damage(f, dmg)
+                    if self.tick % 10 == 0:
+                        self.events.append({"kind": "pulse", "from": ship.id,
+                                            "x": ship.x, "y": ship.y,
+                                            "range": cfg["impulse_range"]})
+            elif ship.shield_phase == "active":
+                ship.shield_ticks -= 1
+                if ship.shield_ticks <= 0:
                     ship.shield_phase = "cooling"
-                    ship.shield_ticks = round(SHIELDS[ship.shield]["recharge"] / TICK_DT)
-                else:  # cooling finished
-                    ship.shield_phase = "ready"
-                    ship.shield_ticks = 0
 
     def activate_shield(self, ship_id: str) -> bool:
-        """Player-activated shield; only works when the shield is ready."""
+        """Player-activated shield; cooldown starts counting from activation."""
         ship = self.ships.get(ship_id)
         if ship is None or not ship.alive or ship.shield not in SHIELDS:
             return False
         if ship.shield_phase != "ready":
             return False
-        ship.shield_phase = "active"
-        ship.shield_ticks = round(SHIELDS[ship.shield]["duration"] / TICK_DT)
+        cfg = SHIELDS[ship.shield]
+        if ship.shield == "impulse" and ship.speed <= 0.5:
+            return False  # impulse shield can only be activated while moving
+        ship.shield_phase = "impulse" if ship.shield == "impulse" else "active"
+        ship.shield_ticks = round(cfg["duration"] / TICK_DT)
+        ship.shield_cd_ticks = round(cfg["recharge"] / TICK_DT)
+        ship.shield_hp = cfg.get("strength", 0.0)
+        if ship.shield == "impulse":
+            ship.shield_impulse_ticks = round(cfg["impulse_seconds"] / TICK_DT)
+            ship.speed_mult = cfg.get("speed_boost", 1.0)
         return True
 
     def _resolve_deaths(self) -> None:
@@ -790,7 +850,12 @@ class Game:
                 "fire_ticks": s.fire_ticks,
                 "shield": s.shield,
                 "shield_phase": s.shield_phase,
-                "shield_timer": round(s.shield_ticks * TICK_DT, 1),
+                "shield_timer": round(
+                    (s.shield_impulse_ticks if s.shield_phase == "impulse"
+                     else s.shield_ticks if s.shield_phase == "active"
+                     else s.shield_cd_ticks if s.shield_phase == "cooling" else 0) * TICK_DT, 1
+                ),
+                "shield_hp": round(s.shield_hp, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],

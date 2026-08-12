@@ -93,6 +93,12 @@ export const COLORS = [
   '#a855f7', '#14b8a6', '#f97316', '#ec4899',
 ];
 
+export const SHIELDS: Record<string, { label: string; range?: number }> = {
+  none: { label: '无护盾' },
+  alpha: { label: '阿尔法护盾' },
+  impulse: { label: '脉冲护盾', range: 80 },
+};
+
 export const MATCH_SECONDS = 220;
 export const HEX_EDGE = 180;  // sector diameter 360 AU = 3 × weapon range 120
 export const HEX_RINGS = 3;

@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, WeaponKey } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -669,11 +669,13 @@ export class GameScreen {
     }
     let shieldLine = '';
     if (me && me.alive && me.shieldType !== 'none') {
-      const st = me.shieldPhase === 'active'
-        ? `激活 ${me.shieldTimer.toFixed(1)}s`
-        : me.shieldPhase === 'cooling'
-          ? `冷却 ${me.shieldTimer.toFixed(1)}s`
-          : '可用（Ctrl+S）';
+      const st = me.shieldPhase === 'impulse'
+        ? `脉冲 ${me.shieldTimer.toFixed(1)}s`
+        : me.shieldPhase === 'active'
+          ? `激活 ${me.shieldTimer.toFixed(1)}s`
+          : me.shieldPhase === 'cooling'
+            ? `冷却 ${me.shieldTimer.toFixed(1)}s`
+            : '可用（Ctrl+S）';
       shieldLine = `<br>护盾 ${st}`;
     }
     let travelLine = '';
@@ -845,6 +847,17 @@ export class GameScreen {
         ctx.arc(sx, sy, mr, 0, Math.PI * 2);
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fill();
+      }
+      // impulse shield pulse range: yellow semi-transparent circle, only in impulse phase
+      if (rs.shieldType === 'impulse' && rs.shieldPhase === 'impulse' && SHIELDS.impulse.range) {
+        const ir = SHIELDS.impulse.range * scale;
+        ctx.beginPath();
+        ctx.arc(sx, sy, ir, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,215,0,0.12)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
+        ctx.lineWidth = own ? 1.5 : 1;
+        ctx.stroke();
       }
       // attack range (white)
       const r = w.range * scale;
@@ -1039,13 +1052,28 @@ export class GameScreen {
       ctx.lineWidth = 1;
       ctx.stroke();
 
-      // alpha shield visual (blue arcs) while active
-      if (rs.shieldPhase === 'active' && this.shieldSprite) {
+      // shield visual while active
+      if ((rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse') && this.shieldSprite) {
         const sd = 76;
         ctx.save();
         ctx.globalAlpha = 0.9;
         ctx.drawImage(this.shieldSprite, x - sd / 2, y - sd / 2, sd, sd);
         ctx.restore();
+        // impulse shield: two blue arcs jumping to random positions
+        if (rs.shieldType === 'impulse') {
+          const tq = Math.floor(this.serverT / 0.4);
+          const a1 = ((tq * 137.508) % 360) * Math.PI / 180;
+          const a2 = ((tq * 97.3) % 360) * Math.PI / 180;
+          ctx.strokeStyle = '#80D8FB';
+          ctx.lineWidth = 3;
+          ctx.lineCap = 'round';
+          for (const a0 of [a1, a2]) {
+            ctx.beginPath();
+            ctx.arc(x, y, 36, a0, a0 + Math.PI * 0.55);
+            ctx.stroke();
+          }
+          ctx.lineCap = 'butt';
+        }
       }
 
       // HP bar (fixed pixel size)

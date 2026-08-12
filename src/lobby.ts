@@ -1,4 +1,4 @@
-import { WEAPON_KEYS, WEAPONS, COLORS } from './constants.js';
+import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS } from './constants.js';
 
 function $<T extends HTMLElement>(doc: Document, id: string): T {
   const el = doc.getElementById(id);
@@ -73,11 +73,10 @@ export class Lobby {
       this.weapon.value = opts.defaultWeapon;
     }
     this.shield.replaceChildren();
-    const shieldOpts: Array<[string, string]> = [['none', '无护盾'], ['alpha', '阿尔法护盾']];
-    for (const [val, label] of shieldOpts) {
+    for (const val of ['none', 'alpha', 'impulse']) {
       const opt = doc.createElement('option');
       opt.value = val;
-      opt.textContent = label;
+      opt.textContent = SHIELDS[val]?.label ?? val;
       this.shield.appendChild(opt);
     }
     if (opts.defaultShield) this.shield.value = opts.defaultShield;
@@ -140,7 +139,7 @@ export class Lobby {
       if (p.weapon) {
         const tag = document.createElement('span');
         tag.className = 'tag' + (p.host ? ' host' : '');
-        const shieldLabel = p.shield === 'alpha' ? ' · 阿尔法护盾' : '';
+        const shieldLabel = p.shield && p.shield !== 'none' ? ` · ${SHIELDS[p.shield]?.label ?? p.shield}` : '';
         tag.textContent = (WEAPONS[p.weapon as keyof typeof WEAPONS]?.label ?? p.weapon) + shieldLabel + (p.host ? ' · 房主' : '');
         li.appendChild(tag);
       }

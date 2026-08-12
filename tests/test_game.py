@@ -462,7 +462,7 @@ class ShieldTest(unittest.TestCase):
             g.update()
         self.assertEqual(b.hp, 10000.0)  # shield absorbed the shot
 
-    def test_alpha_shield_expires_then_cools_down(self):
+    def test_alpha_shield_cd_counts_from_activation(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 500.0)],
                       shields=["alpha", "none"])
         b = g.ships["1"]
@@ -470,14 +470,92 @@ class ShieldTest(unittest.TestCase):
         for _ in range(400):  # 20s: shield expires
             g.update()
         self.assertEqual(b.shield_phase, "cooling")
+        # cd runs from activation: 40s of the 60s cd remain
+        self.assertAlmostEqual(b.shield_cd_ticks * game.TICK_DT, 40.0, places=1)
         self.assertFalse(g.activate_shield("1"))  # cannot reactivate while cooling
         # damage is no longer absorbed during cooldown
         g._apply_damage(b, 100.0)
         self.assertEqual(b.hp, 10000.0 - 100.0)
-        for _ in range(1200):  # +60s: ready again
+        for _ in range(800):  # +40s = 60s from activation: ready
             g.update()
         self.assertEqual(b.shield_phase, "ready")
         self.assertTrue(g.activate_shield("1"))
+
+    def test_impulse_shield_requires_movement_to_activate(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                      shields=["impulse", "none"])
+        a = g.ships["1"]
+        self.assertFalse(g.activate_shield("1"))  # not moving
+        a.waypoints = [(300.0, 0.0)]
+        g.update()  # starts moving
+        self.assertGreater(a.speed, 0.5)
+        self.assertTrue(g.activate_shield("1"))
+        self.assertEqual(a.shield_phase, "impulse")
+
+    def test_impulse_shield_aura_and_speed_boost(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (50.0, 0.0)],
+                      shields=["impulse", "none"])
+        g.ships["2"].fire_ticks = 10 ** 9
+        a, b = g.ships["1"], g.ships["2"]
+        a.waypoints = [(1000.0, 0.0)]
+        g.update()
+        g.activate_shield("1")
+        for _ in range(20):  # 1s of impulse phase
+            g.update()
+        self.assertLess(b.hp, 10000.0)  # aura damaged the enemy
+        self.assertAlmostEqual(a.speed, 21.0 * 3.0, delta=1.0)  # 300% speed boost
+        for _ in range(180):  # reach 10s total
+            g.update()
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.speed_mult, 1.0)
+
+    def test_impulse_shield_boost_ends_when_stopped(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                      shields=["impulse", "none"])
+        g.ships["2"].fire_ticks = 10 ** 9
+        a = g.ships["1"]
+        a.waypoints = [(100.0, 0.0)]  # reached quickly while boosted
+        g.update()
+        g.activate_shield("1")
+        for _ in range(120):
+            g.update()
+        self.assertEqual(a.shield_phase, "active")  # stopped -> boost vanished
+        self.assertEqual(a.speed_mult, 1.0)
+        self.assertLess(a.shield_impulse_ticks, 200)
+
+    def test_impulse_shield_absorbs_up_to_strength(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                      shields=["impulse", "none"])
+        a = g.ships["1"]
+        a.waypoints = [(300.0, 0.0)]
+        g.update()
+        g.activate_shield("1")
+        g._apply_damage(a, 5000.0)
+        self.assertEqual(a.hp, 10000.0)  # fully absorbed
+        g._apply_damage(a, 5000.0)
+        # strength 6390: overflow 10000-6390 = 3610 reaches the hull, shield breaks
+        self.assertAlmostEqual(a.hp, 10000.0 - 3610.0, places=1)
+        self.assertEqual(a.shield_phase, "cooling")
+
+    def test_impulse_shield_cd_from_activation(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                      shields=["impulse", "none"])
+        g.ships["2"].fire_ticks = 10 ** 9
+        a = g.ships["1"]
+        a.waypoints = [(300.0, 0.0)]
+        g.update()
+        g.activate_shield("1")
+        for _ in range(200):  # 10s impulse phase
+            g.update()
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.speed_mult, 1.0)
+        for _ in range(700):  # total 45s: effect ends
+            g.update()
+        self.assertEqual(a.shield_phase, "cooling")
+        self.assertAlmostEqual(a.shield_cd_ticks * game.TICK_DT, 15.0, places=1)  # 60-45
+        for _ in range(300):  # total 60s from activation: ready
+            g.update()
+        self.assertEqual(a.shield_phase, "ready")
 
     def test_snapshot_has_shield_fields(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
