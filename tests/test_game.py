@@ -10,12 +10,13 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 import game  # noqa: E402
 
 
-def make_game(weapons, positions=None, names=None, rng=None):
+def make_game(weapons, positions=None, names=None, rng=None, shields=None):
     players = [
         SimpleNamespace(
             id=i + 1,
             name=(names[i] if names else f"P{i + 1}"),
             weapon=weapons[i],
+            shield=(shields[i] if shields else "none"),
         )
         for i in range(len(weapons))
     ]
@@ -439,6 +440,38 @@ class PulseTest(unittest.TestCase):
         for _ in range(240):
             g.update()
         self.assertAlmostEqual(g.ships["2"].hp, 10000.0 - 1500.0 * 12.0, places=1)
+
+
+class ShieldTest(unittest.TestCase):
+    def test_alpha_shield_absorbs_all_damage_while_active(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
+                      shields=["none", "alpha"])
+        g.ships["2"].fire_ticks = 10 ** 9
+        b = g.ships["2"]
+        for _ in range(10):
+            g.update()
+        self.assertEqual(b.hp, 10000.0)  # shield absorbed the shot
+        self.assertTrue(b.shield_active)
+
+    def test_alpha_shield_cycle(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 500.0)],
+                      shields=["alpha", "none"])
+        b = g.ships["1"]
+        for _ in range(400):  # 20s: shield expires
+            g.update()
+        self.assertFalse(b.shield_active)
+        for _ in range(1200):  # +60s: recharged
+            g.update()
+        self.assertTrue(b.shield_active)
+
+    def test_snapshot_has_shield_fields(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
+                      shields=["alpha", "none"])
+        snap = g.snapshot()
+        s1 = next(x for x in snap["ships"] if x["id"] == "1")
+        self.assertEqual(s1["shield"], "alpha")
+        self.assertTrue(s1["shield_active"])
+        self.assertGreater(s1["shield_timer"], 0)
 
 
 class MissileTest(unittest.TestCase):

@@ -84,6 +84,14 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+SHIELDS: Dict[str, Dict[str, Any]] = {
+    "alpha": {
+        "label": "阿尔法护盾",
+        "duration": 20.0,   # Blue Star EffectDurationx10BS 200 / 10
+        "recharge": 60.0,   # Blue Star ActivationDelayBLS 60
+    },
+}
+
 PLAYER_COLORS = [
     "#e5484d", "#3e9b4f", "#3b82f6", "#f5a524",
     "#a855f7", "#14b8a6", "#f97316", "#ec4899",
@@ -230,6 +238,9 @@ class Ship:
     laser_ramp: float = 0.0
     dual_ramps: List[float] = field(default_factory=lambda: [0.0, 0.0])
     damage_mult: float = 1.0
+    shield: str = "none"
+    shield_active: bool = False
+    shield_ticks: int = 0
     death_order: Optional[int] = None
 
 
@@ -290,6 +301,10 @@ class Game:
             color = PLAYER_COLORS[(p.id - 1) % len(PLAYER_COLORS)]
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
+            ship.shield = getattr(p, "shield", "none")
+            if ship.shield in SHIELDS:
+                ship.shield_active = True
+                ship.shield_ticks = round(SHIELDS[ship.shield]["duration"] / TICK_DT)
             if ship.weapon == "pulse":
                 ship.fire_ticks = WEAPONS["pulse"]["interval_ticks"]  # first shot after 12s
             self.ships[ship.id] = ship
@@ -373,6 +388,7 @@ class Game:
             if ship.alive:
                 self._combat(ship, dt)
         self._update_missiles(dt)
+        self._update_shields(dt)
         self._resolve_deaths()
         self._apply_circle()
         self._resolve_deaths()
@@ -563,6 +579,8 @@ class Game:
         ship.parked_slot = None
 
     def _apply_damage(self, target: Ship, dmg: float) -> None:
+        if target.shield_active and target.shield in SHIELDS:
+            return  # alpha shield: code-level invincibility while active
         target.hp -= dmg
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any]) -> float:
@@ -648,6 +666,18 @@ class Game:
             for ship in self.ships.values():
                 if ship.alive and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast:
                     self._apply_damage(ship, ms.suppression_damage)
+
+    def _update_shields(self, dt: float) -> None:
+        for ship in self.ships.values():
+            if not ship.alive or ship.shield not in SHIELDS:
+                continue
+            ship.shield_ticks -= 1
+            if ship.shield_ticks <= 0:
+                ship.shield_active = not ship.shield_active
+                cfg = SHIELDS[ship.shield]
+                ship.shield_ticks = round(
+                    (cfg["duration"] if ship.shield_active else cfg["recharge"]) / TICK_DT
+                )
 
     def _resolve_deaths(self) -> None:
         for ship in self.ships.values():
@@ -747,6 +777,9 @@ class Game:
                 "target_id": s.target_id,
                 "laser_ramp": round(s.laser_ramp, 2),
                 "fire_ticks": s.fire_ticks,
+                "shield": s.shield,
+                "shield_active": s.shield_active,
+                "shield_timer": round(s.shield_ticks * TICK_DT, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],

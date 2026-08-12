@@ -11,18 +11,20 @@ interface LobbyState {
   status: string;
   target_count: number;
   host_id: number | null;
-  players: Array<{ id: number; name: string; weapon: string; host: boolean }>;
+  players: Array<{ id: number; name: string; weapon: string; shield: string; host: boolean }>;
 }
 
 export class Lobby {
-  private onConnectClick?: (url: string, name: string, weapon: string) => void;
+  private onConnectClick?: (url: string, name: string, weapon: string, shield: string) => void;
   private onStart?: (count: number) => void;
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
+  private onShieldChange?: (shield: string) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
   private weapon: HTMLSelectElement;
+  private shield: HTMLSelectElement;
   private connectBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
@@ -36,14 +38,17 @@ export class Lobby {
     autojoin: boolean;
     defaultName: string;
     defaultWeapon: string;
-    onConnect?: (url: string, name: string, weapon: string) => void;
+    defaultShield: string;
+    onConnect?: (url: string, name: string, weapon: string, shield: string) => void;
     onStart?: (count: number) => void;
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
+    onShieldChange?: (shield: string) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
     this.weapon = $(doc, 'weapon');
+    this.shield = $(doc, 'shield');
     this.connectBtn = $(doc, 'connectBtn');
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
@@ -55,6 +60,7 @@ export class Lobby {
     this.onStart = opts.onStart;
     this.onTestWindow = opts.onTestWindow;
     this.onWeaponChange = opts.onWeaponChange;
+    this.onShieldChange = opts.onShieldChange;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -66,6 +72,15 @@ export class Lobby {
     if (opts.defaultWeapon && (WEAPON_KEYS as string[]).includes(opts.defaultWeapon)) {
       this.weapon.value = opts.defaultWeapon;
     }
+    this.shield.replaceChildren();
+    const shieldOpts: Array<[string, string]> = [['none', '无护盾'], ['alpha', '阿尔法护盾']];
+    for (const [val, label] of shieldOpts) {
+      const opt = doc.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      this.shield.appendChild(opt);
+    }
+    if (opts.defaultShield) this.shield.value = opts.defaultShield;
     if (opts.defaultName) this.playerName.value = opts.defaultName;
 
     this.targetCount.replaceChildren();
@@ -81,9 +96,10 @@ export class Lobby {
       const url = this.serverAddr.value.trim() || 'ws://localhost:8765';
       const name = this.playerName.value.trim() || '玩家';
       const weapon = this.weapon.value;
+      const shield = this.shield.value;
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
-      this.onConnectClick?.(url, name, weapon);
+      this.onConnectClick?.(url, name, weapon, shield);
     });
 
     this.startBtn.addEventListener('click', () => {
@@ -97,11 +113,14 @@ export class Lobby {
     this.weapon.addEventListener('change', () => {
       this.onWeaponChange?.(this.weapon.value);
     });
+    this.shield.addEventListener('change', () => {
+      this.onShieldChange?.(this.shield.value);
+    });
 
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
-      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value);
+      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value);
     }
   }
 
@@ -121,7 +140,8 @@ export class Lobby {
       if (p.weapon) {
         const tag = document.createElement('span');
         tag.className = 'tag' + (p.host ? ' host' : '');
-        tag.textContent = (WEAPONS[p.weapon as keyof typeof WEAPONS]?.label ?? p.weapon) + (p.host ? ' · 房主' : '');
+        const shieldLabel = p.shield === 'alpha' ? ' · 阿尔法护盾' : '';
+        tag.textContent = (WEAPONS[p.weapon as keyof typeof WEAPONS]?.label ?? p.weapon) + shieldLabel + (p.host ? ' · 房主' : '');
         li.appendChild(tag);
       }
       this.playerList.appendChild(li);

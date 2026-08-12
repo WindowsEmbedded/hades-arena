@@ -29,10 +29,11 @@ const lobby = new Lobby(document, {
   autojoin,
   defaultName: params.get('name') || '玩家1',
   defaultWeapon: params.get('weapon') || 'battery',
-  onConnect: (url, name, weapon) => {
+  defaultShield: params.get('shield') || 'none',
+  onConnect: (url, name, weapon, shield) => {
     conn = new Connection(url);
     conn.onOpen = () => {
-      conn!.send({ type: 'join', name, weapon });
+      conn!.send({ type: 'join', name, weapon, shield });
     };
     conn.onClose = () => {
       lobby.setConnecting(false);
@@ -45,6 +46,7 @@ const lobby = new Lobby(document, {
   },
   onStart: (count) => conn?.send({ type: 'start', player_count: count }),
   onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
+  onShieldChange: (shield) => conn?.send({ type: 'set_shield', shield }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 

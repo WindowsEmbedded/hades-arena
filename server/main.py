@@ -23,6 +23,7 @@ class Player:
         self.ws = ws
         self.host = False
         self.ship_id: Optional[str] = None
+        self.shield = "none" 
 
 
 class Room:
@@ -42,6 +43,10 @@ room = Room()
 
 def _normalize_weapon(weapon: Any) -> str:
     return weapon if weapon in game.WEAPONS else "battery"
+
+
+def _normalize_shield(shield: Any) -> str:
+    return shield if shield in game.SHIELDS else "none"
 
 
 async def _send(ws, obj: Dict[str, Any]) -> None:
@@ -71,6 +76,7 @@ def lobby_payload() -> Dict[str, Any]:
                 "id": p.id,
                 "name": p.name,
                 "weapon": p.weapon,
+                "shield": p.shield,
                 "host": p.host,
             }
             for p in room.players.values()
@@ -178,6 +184,7 @@ async def handler(ws) -> None:
                     _normalize_weapon(msg.get("weapon")),
                     ws,
                 )
+                player.shield = _normalize_shield(msg.get("shield"))
                 room.next_pid += 1
                 room.players[ws] = player
                 if room.host_ws is None:
@@ -204,6 +211,11 @@ async def handler(ws) -> None:
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
                     player.weapon = _normalize_weapon(msg.get("weapon"))
+                    await broadcast_lobby()
+            elif mtype == "set_shield":
+                player = room.players.get(ws)
+                if player is not None and room.status != "playing":
+                    player.shield = _normalize_shield(msg.get("shield"))
                     await broadcast_lobby()
             elif mtype == "cmd" or mtype == "pending":
                 player = room.players.get(ws)

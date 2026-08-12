@@ -58,6 +58,7 @@ interface ShipSnap {
   dual_ramps: number[];
   damage_mult: number;
   fire_ticks: number;
+  shield_active: boolean;
 }
 
 interface ShotEvent {
@@ -160,6 +161,7 @@ interface RenderShip {
   dualRamps: number[];
   damageMult: number;
   fireTicks: number;
+  shieldActive: boolean;
 }
 
 interface Beam {
@@ -225,6 +227,7 @@ export class GameScreen {
   private dartRed: HTMLCanvasElement | null = null;
   private rocketBlue: HTMLCanvasElement | null = null;
   private rocketRed: HTMLCanvasElement | null = null;
+  private shieldSprite: HTMLCanvasElement | null = null;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -277,6 +280,11 @@ export class GameScreen {
     rocketImg.onload = () => {
       this.rocketBlue = tintImage(rocketImg, '#80D8FB');
       this.rocketRed = tintImage(rocketImg, '#FF608E');
+    };
+    const shieldImg = new Image();
+    shieldImg.src = 'img/ShipShield.png';
+    shieldImg.onload = () => {
+      this.shieldSprite = tintImage(shieldImg, '#80D8FB');
     };
   }
 
@@ -548,6 +556,7 @@ export class GameScreen {
           dualRamps: s.dual_ramps || [0, 0],
           damageMult: s.damage_mult || 1,
           fireTicks: s.fire_ticks || 0,
+          shieldActive: s.shield_active || false,
         };
         this.ships.set(s.id, rs);
       }
@@ -565,6 +574,7 @@ export class GameScreen {
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
       rs.fireTicks = s.fire_ticks || 0;
+      rs.shieldActive = s.shield_active || false;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1006,6 +1016,15 @@ export class GameScreen {
       ctx.strokeStyle = 'rgba(0,0,0,0.5)';
       ctx.lineWidth = 1;
       ctx.stroke();
+
+      // alpha shield visual (blue arcs) while active
+      if (rs.shieldActive && this.shieldSprite) {
+        const sd = 76;
+        ctx.save();
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(this.shieldSprite, x - sd / 2, y - sd / 2, sd, sd);
+        ctx.restore();
+      }
 
       // HP bar (fixed pixel size)
       const bw = 40;
