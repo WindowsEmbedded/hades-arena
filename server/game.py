@@ -706,8 +706,8 @@ class Game:
             if ship.shield_phase == "impulse":
                 ship.shield_ticks -= 1
                 ship.shield_impulse_ticks -= 1
-                if ship.shield_impulse_ticks <= 0 or ship.speed <= 0.5:
-                    # impulse phase ends (boost done, or stopped moving)
+                if ship.shield_impulse_ticks <= 0 or (not ship.waypoints and ship.speed <= 0.5):
+                    # impulse phase ends (boost done, or fully stopped / parked at an asteroid)
                     ship.shield_phase = "active"
                     ship.speed_mult = 1.0
                     if ship.shield_ticks <= 0:

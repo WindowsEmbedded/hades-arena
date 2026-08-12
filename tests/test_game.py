@@ -509,6 +509,19 @@ class ShieldTest(unittest.TestCase):
         self.assertEqual(a.shield_phase, "active")
         self.assertEqual(a.speed_mult, 1.0)
 
+    def test_impulse_shield_boost_survives_waypoint_stops(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                      shields=["impulse", "none"])
+        g.ships["2"].fire_ticks = 10 ** 9
+        a = g.ships["1"]
+        a.waypoints = [(100.0, 0.0), (400.0, 0.0)]
+        g.update()
+        g.activate_shield("1")
+        for _ in range(80):  # reaches the first waypoint, stops briefly, continues
+            g.update()
+        self.assertEqual(a.shield_phase, "impulse")  # boost persisted through the stop
+        self.assertLess(a.shield_impulse_ticks, 200)
+
     def test_impulse_shield_boost_ends_when_stopped(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
                       shields=["impulse", "none"])
