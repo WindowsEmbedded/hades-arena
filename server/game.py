@@ -53,13 +53,13 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
     },
     "dart_launcher": {
         "label": "达特发射器",
-        "range": 1500.0, "interval": 10.0, "interval_ticks": 200,
+        "range": 234.0, "interval": 10.0, "interval_ticks": 200,
         "max_targets": 1, "switch_ticks": 0,
         "missile": {"speed": 250.0, "damage": 18000.0, "blast": 600.0, "hp": 250.0},
     },
     "rocket_launcher": {
         "label": "火箭发射器",
-        "range": 3800.0, "interval": 6.0, "interval_ticks": 120,
+        "range": 312.0, "interval": 6.0, "interval_ticks": 120,
         "max_targets": 1, "switch_ticks": 0,
         "missile": {"speed": 250.0, "damage": 9850.0, "blast": 1200.0, "hp": 1000.0,
                     "suppression": {"damage": 2500.0, "blast": 80.0}},

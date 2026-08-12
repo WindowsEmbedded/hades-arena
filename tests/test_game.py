@@ -301,7 +301,7 @@ class ParkingTest(unittest.TestCase):
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles
-        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
         b = g.ships["2"]
         for _ in range(300):
             g.update()
@@ -311,7 +311,7 @@ class MissileTest(unittest.TestCase):
         self.assertTrue(any(e["kind"] == "missile_hit" for e in g.events))
 
     def test_missile_moves_toward_target(self):
-        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (1000.0, 0.0)])
+        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
         g.ships["1"].fire_ticks = 0
         g.update()
         dart = next(ms for ms in g.missiles if ms.weapon == "dart_launcher")
@@ -326,7 +326,7 @@ class MissileTest(unittest.TestCase):
         self.assertFalse(any(e["kind"] == "missile_destroyed" for e in g.events))
 
     def test_battery_intercepts_dart_when_idle(self):
-        g = make_game(["battery", "dart_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        g = make_game(["battery", "dart_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
         for _ in range(400):
             g.update()
         self.assertTrue(any(e["kind"] == "missile_destroyed" for e in g.events))
@@ -334,7 +334,7 @@ class MissileTest(unittest.TestCase):
         self.assertAlmostEqual(g.ships["1"].hp, 10000.0)  # dart never reached the ship
 
     def test_rocket_suppression_damage(self):
-        g = make_game(["battery", "rocket_launcher"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        g = make_game(["battery", "rocket_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
         ms = game.Missile(id=1, from_id="2", x=0.0, y=50.0, dest_x=0.0, dest_y=50.0,
                           weapon="rocket_launcher", speed=250.0, damage=9850.0,
                           blast=1200.0, hp=1000.0, suppression_damage=2500.0,
