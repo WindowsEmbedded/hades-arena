@@ -100,7 +100,7 @@ async def game_loop() -> None:
             ship = g.ships.get(p.ship_id or "")
             await _send(p.ws, {
                 "type": "game_start",
-                "map": game.map_info(),
+                "map": g.map_info(),
                 "your_ship": p.ship_id,
                 "match_duration": game.MATCH_SECONDS,
                 "players": [

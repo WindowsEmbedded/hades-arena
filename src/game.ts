@@ -136,7 +136,7 @@ export class GameScreen {
   private dragging = false;
   private panning = false;
   private panStart: { x: number; y: number; ox: number; oy: number } | null = null;
-  private pending: { x: number; y: number } | null = null;
+  private lastCursor: { x: number; y: number } | null = null;
   private dragBelt: { x: number; y: number } | null = null;
 
   private raf = 0;
@@ -173,10 +173,10 @@ export class GameScreen {
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F2') {
         e.preventDefault();
-        this.confirmPending();
+        this.selectDestinationAtCursor();
       } else if (e.key === 'F3') {
         e.preventDefault();
-        this.cancelPendingOrAppend();
+        this.removeLastAppend();
       }
     });
     this.bindInput();
@@ -313,7 +313,10 @@ export class GameScreen {
         this.transform.oy = this.panStart.oy + (e.clientY - this.panStart.y);
         return;
       }
-      if (!this.dragging) return;
+      if (!this.dragging) {
+        this.lastCursor = { x: e.clientX, y: e.clientY };
+        return;
+      }
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       this.dragBelt = this.nearestBelt(wx, wy);
     });
@@ -325,10 +328,16 @@ export class GameScreen {
       }
       if (!this.dragging) return;
       this.dragging = false;
-      if (this.dragBelt) {
-        this.pending = { x: this.dragBelt.x, y: this.dragBelt.y };
-      }
+      const belt = this.dragBelt;
       this.dragBelt = null;
+      if (!belt) return;
+      const me = this.ships.get(this.myShipId);
+      if (!me || !me.alive) return;
+      if (me.waypoints.length === 0) {
+        this.sendCmd([[belt.x, belt.y]]);
+      } else {
+        this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
+      }
     };
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
@@ -351,23 +360,21 @@ export class GameScreen {
     return best;
   }
 
-  private confirmPending(): void {
-    if (!this.pending) return;
+  private selectDestinationAtCursor(): void {
+    if (!this.lastCursor) return;
+    const [wx, wy] = this.toWorld(this.lastCursor.x, this.lastCursor.y);
+    const belt = this.nearestBelt(wx, wy);
+    if (!belt) return;
     const me = this.ships.get(this.myShipId);
-    const queue = me ? me.waypoints : [];
-    if (queue.length === 0) {
-      this.sendCmd([[this.pending.x, this.pending.y]]);
+    if (!me || !me.alive) return;
+    if (me.waypoints.length === 0) {
+      this.sendCmd([[belt.x, belt.y]]);
     } else {
-      this.sendCmd([...queue, [this.pending.x, this.pending.y]]);
+      this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
     }
-    this.pending = null;
   }
 
-  private cancelPendingOrAppend(): void {
-    if (this.pending) {
-      this.pending = null;
-      return;
-    }
+  private removeLastAppend(): void {
     const me = this.ships.get(this.myShipId);
     if (!me || me.waypoints.length <= 1) return;
     // remove the last appended waypoint (destination stays locked)
@@ -589,10 +596,10 @@ export class GameScreen {
       }
     }
 
-    // pending destination / append preview for own ship
+    // drag preview for own ship
     const me = this.ships.get(this.myShipId);
     if (!me || !me.alive) return;
-    const target = this.pending || (this.dragging ? this.dragBelt : null);
+    const target = this.dragging ? this.dragBelt : null;
     if (!target) return;
     const x0 = this.toScreenX(me.cx);
     const y0 = this.toScreenY(me.cy);
@@ -600,7 +607,7 @@ export class GameScreen {
     const y1 = this.toScreenY(target.y);
     ctx.beginPath();
     ctx.setLineDash([8, 8]);
-    ctx.strokeStyle = this.pending ? 'rgba(59,130,246,0.9)' : 'rgba(59,130,246,0.5)';
+    ctx.strokeStyle = 'rgba(59,130,246,0.5)';
     ctx.lineWidth = 1.5;
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
@@ -611,12 +618,6 @@ export class GameScreen {
     ctx.strokeStyle = '#3b82f6';
     ctx.lineWidth = 2;
     ctx.stroke();
-    if (this.pending) {
-      ctx.font = '13px sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#dbe4f3';
-      ctx.fillText('F2 确认 · F3 取消', x0, y0 - SPRITE_H_PX / 2 - 16);
-    }
   }
 
   private drawBeams(): void {

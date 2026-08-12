@@ -1,5 +1,6 @@
 import math
 import os
+import random
 import sys
 import unittest
 from types import SimpleNamespace
@@ -9,7 +10,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
 import game  # noqa: E402
 
 
-def make_game(weapons, positions=None, names=None):
+def make_game(weapons, positions=None, names=None, rng=None):
     players = [
         SimpleNamespace(
             id=i + 1,
@@ -18,7 +19,7 @@ def make_game(weapons, positions=None, names=None):
         )
         for i in range(len(weapons))
     ]
-    return game.Game(players, spawn_positions=positions)
+    return game.Game(players, spawn_positions=positions, rng=rng)
 
 
 class HexMapTest(unittest.TestCase):
@@ -164,20 +165,51 @@ class CombatTest(unittest.TestCase):
         self.assertEqual(b.hp, hp_after_damage)
 
 
+class BeltLayoutTest(unittest.TestCase):
+    def test_center_has_3_belts_near_middle(self):
+        belts = game.generate_belts(random.Random(7))
+        center_belts = [b for b in belts if math.hypot(b["x"], b["y"]) < game.HEX_EDGE * 0.6]
+        self.assertEqual(len(center_belts), 3)
+        for b in center_belts:
+            self.assertLess(math.hypot(b["x"], b["y"]), game.HEX_EDGE * 0.4)
+
+    def test_each_sector_has_4_to_6_belts(self):
+        belts = game.generate_belts(random.Random(7))
+        centers = {(q, r): game.hex_center(q, r) for q, r, _k in game.sector_centers()}
+        counts = {key: 0 for key in centers}
+        for b in belts:
+            nearest = min(centers, key=lambda key: math.hypot(b["x"] - centers[key][0], b["y"] - centers[key][1]))
+            counts[nearest] += 1
+        self.assertEqual(counts[(0, 0)], 3)
+        for key, n in counts.items():
+            if key != (0, 0):
+                self.assertGreaterEqual(n, 4)
+                self.assertLessEqual(n, 6)
+        total = sum(counts.values())
+        self.assertGreaterEqual(total, 147)
+        self.assertLessEqual(total, 219)
+
+    def test_belts_inside_their_sector(self):
+        belts = game.generate_belts(random.Random(7))
+        for b in belts:
+            dmin = min(
+                math.hypot(b["x"] - cx, b["y"] - cy)
+                for cx, cy, _k in [(game.hex_center(q, r)) + (0,) for q, r, _k in game.sector_centers()]
+            )
+            self.assertLess(dmin, game.HEX_EDGE)
+
+
 class DestinationRuleTest(unittest.TestCase):
     def setUp(self):
-        self.g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)])
+        self.g = make_game(
+            ["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)],
+            rng=random.Random(42),
+        )
         self.ship = self.g.ships["1"]
-        self.belts = game.generate_belts()
+        self.belts = self.g.belts
         self.belt_pos = [(b["x"], b["y"]) for b in self.belts]
         self.b1 = self.belt_pos[0]
         self.b2 = self.belt_pos[1]
-
-    def test_belts_generated_at_sector_centers(self):
-        self.assertEqual(len(self.belts), 12)
-        centers = {(round(game.hex_center(q, r)[0], 1), round(game.hex_center(q, r)[1], 1)) for q, r, _k in game.sector_centers()}
-        for b in self.belts:
-            self.assertIn((b["x"], b["y"]), centers)
 
     def test_waypoint_snaps_to_nearest_belt(self):
         self.assertTrue(self.g.apply_cmd("1", [[12345.0, -9999.0]]))

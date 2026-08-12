@@ -6,6 +6,7 @@ Values come from the userxinos.github.io/HadesSpace wiki data
 from __future__ import annotations
 
 import math
+import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
@@ -83,36 +84,61 @@ def map_bounds() -> Dict[str, float]:
     }
 
 
-def generate_belts() -> List[Dict[str, Any]]:
-    """Asteroid belts: fixed waypoint destinations (ring 1 + every other ring 2)."""
-    ring1 = [(q, r) for q, r, k in sector_centers() if k == 1]
-    ring2 = sorted([(q, r) for q, r, k in sector_centers() if k == 2])[::2]
-    belts = []
-    for q, r in ring1 + ring2:
-        x, y = hex_center(q, r)
-        belts.append({"id": len(belts) + 1, "x": round(x, 1), "y": round(y, 1)})
+def point_in_hex(dx: float, dy: float, r: float) -> bool:
+    """True if (dx, dy) is inside the flat-top hexagon with circumradius r."""
+    apothem = math.sqrt(3.0) / 2.0 * r
+    for k in range(6):
+        a = math.pi / 6.0 + k * math.pi / 3.0
+        if dx * math.cos(a) + dy * math.sin(a) > apothem + 1e-9:
+            return False
+    return True
+
+
+def random_point_in_hex(cx: float, cy: float, r: float, rng: random.Random) -> Tuple[float, float]:
+    """Uniform-ish random point inside a flat-top hexagon (circumradius r)."""
+    half_h = math.sqrt(3.0) / 2.0 * r
+    for _ in range(128):
+        x = cx + rng.uniform(-r, r)
+        y = cy + rng.uniform(-half_h, half_h)
+        if point_in_hex(x - cx, y - cy, r):
+            return x, y
+    return cx, cy
+
+
+def generate_belts(rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
+    """Random asteroid belts: 3 near the center sector center, 4-6 per other sector."""
+    rng = rng or random.Random()
+    belts: List[Dict[str, Any]] = []
+    bid = 1
+    for q, r, k in sector_centers():
+        cx, cy = hex_center(q, r)
+        if k == 0:
+            count = 3
+            max_rad = HEX_EDGE * 0.35  # closer to the middle
+            for _ in range(count):
+                ang = rng.uniform(0.0, 2.0 * math.pi)
+                rad = rng.uniform(0.0, max_rad)
+                x, y = cx + math.cos(ang) * rad, cy + math.sin(ang) * rad
+                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1)})
+                bid += 1
+        else:
+            count = rng.randint(4, 6)
+            placed: List[Tuple[float, float]] = []
+            attempts = 0
+            while len(placed) < count and attempts < 300:
+                attempts += 1
+                x, y = random_point_in_hex(cx, cy, HEX_EDGE, rng)
+                if all(math.hypot(x - px, y - py) >= 90.0 for px, py in placed):
+                    placed.append((x, y))
+            for x, y in placed:
+                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1)})
+                bid += 1
     return belts
 
 
-def snap_to_belt(x: float, y: float) -> Tuple[float, float]:
-    belts = generate_belts()
+def snap_to_belt(x: float, y: float, belts: Sequence[Dict[str, Any]]) -> Tuple[float, float]:
     best = min(belts, key=lambda b: (b["x"] - x) ** 2 + (b["y"] - y) ** 2)
     return best["x"], best["y"]
-
-
-def map_info() -> Dict[str, Any]:
-    sectors = [
-        {"q": q, "r": r, "x": round(cx, 1), "y": round(cy, 1)}
-        for q, r, _k in sector_centers()
-        for cx, cy in [hex_center(q, r)]
-    ]
-    return {
-        "edge": HEX_EDGE,
-        "rings": HEX_RINGS,
-        "sectors": sectors,
-        "belts": generate_belts(),
-        **map_bounds(),
-    }
 
 
 def _clamp(value: float, lo: float, hi: float) -> float:
@@ -150,8 +176,10 @@ class Game:
         self,
         players: Sequence[Any],
         spawn_positions: Optional[Sequence[Tuple[float, float]]] = None,
+        rng: Optional[random.Random] = None,
     ) -> None:
         self.ships: Dict[str, Ship] = {}
+        self.belts: List[Dict[str, Any]] = generate_belts(rng)
         self.tick = 0
         self.elapsed = 0.0
         self.over = False
@@ -194,7 +222,7 @@ class Game:
         wps: List[Tuple[float, float]] = []
         for item in raw_waypoints:
             try:
-                bx, by = snap_to_belt(float(item[0]), float(item[1]))
+                bx, by = snap_to_belt(float(item[0]), float(item[1]), self.belts)
             except (TypeError, ValueError, IndexError):
                 continue
             if not wps or (bx, by) != wps[-1]:
@@ -359,6 +387,20 @@ class Game:
         return result
 
     # ---------- output ----------
+
+    def map_info(self) -> Dict[str, Any]:
+        sectors = [
+            {"q": q, "r": r, "x": round(cx, 1), "y": round(cy, 1)}
+            for q, r, _k in sector_centers()
+            for cx, cy in [hex_center(q, r)]
+        ]
+        return {
+            "edge": HEX_EDGE,
+            "rings": HEX_RINGS,
+            "sectors": sectors,
+            "belts": self.belts,
+            **map_bounds(),
+        }
 
     def snapshot(self) -> Dict[str, Any]:
         ships = []
