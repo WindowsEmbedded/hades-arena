@@ -734,30 +734,6 @@ export class GameScreen {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fill();
       }
-      // missile blast range: light red semi-transparent
-      if (w.blast) {
-        const br = w.blast * scale;
-        ctx.beginPath();
-        ctx.arc(sx, sy, br, 0, Math.PI * 2);
-        ctx.fillStyle = own ? 'rgba(255,90,90,0.10)' : 'rgba(255,90,90,0.05)';
-        ctx.fill();
-        ctx.strokeStyle = own ? 'rgba(255,90,90,0.4)' : 'rgba(255,90,90,0.22)';
-        ctx.setLineDash([6, 6]);
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
-      // suppression range: light red semi-transparent
-      if (w.suppressionBlast) {
-        const sr = w.suppressionBlast * scale;
-        ctx.beginPath();
-        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
-        ctx.fillStyle = own ? 'rgba(255,120,120,0.16)' : 'rgba(255,120,120,0.08)';
-        ctx.fill();
-        ctx.strokeStyle = own ? 'rgba(255,120,120,0.5)' : 'rgba(255,120,120,0.28)';
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
       // attack range (white)
       const r = w.range * scale;
       ctx.beginPath();
@@ -1006,6 +982,31 @@ export class GameScreen {
       ctx.lineTo(dx, dy);
       ctx.stroke();
       ctx.setLineDash([]);
+      const wdef = WEAPONS[ms.weapon as WeaponKey];
+      // blast range around the missile destination
+      if (wdef.blast) {
+        const br = wdef.blast * this.transform.scale;
+        ctx.beginPath();
+        ctx.arc(dx, dy, br, 0, Math.PI * 2);
+        ctx.fillStyle = own ? 'rgba(255,90,90,0.10)' : 'rgba(255,90,90,0.05)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,90,90,0.4)' : 'rgba(255,90,90,0.22)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // suppression range around the missile current position
+      if (wdef.suppressionBlast) {
+        const sr = wdef.suppressionBlast * this.transform.scale;
+        ctx.beginPath();
+        ctx.arc(x, y, sr, 0, Math.PI * 2);
+        ctx.fillStyle = own ? 'rgba(255,120,120,0.16)' : 'rgba(255,120,120,0.08)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,120,120,0.5)' : 'rgba(255,120,120,0.28)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
       if (sprite) {
         const heading = Math.atan2(ms.dest_y - ms.y, ms.dest_x - ms.x);
         const dh = 22; // fixed pixel height, nose points up
