@@ -315,12 +315,12 @@ class MissileTest(unittest.TestCase):
         g.ships["1"].fire_ticks = 0
         g.update()
         dart = next(ms for ms in g.missiles if ms.weapon == "dart_launcher")
-        self.assertAlmostEqual(dart.x, 12.5, places=1)  # 250 AU/s * 0.05s
+        self.assertAlmostEqual(dart.x, 1.25, places=2)  # 25 AU/s * 0.05s
 
     def test_battery_ignores_missile_while_attacking_ship(self):
         g = make_game(["battery", "battery", "rocket_launcher"],
                       positions=[(0.0, 0.0), (100.0, 0.0), (300.0, 0.0)])
-        for _ in range(40):
+        for _ in range(220):
             g.update()
         self.assertTrue(any(e["kind"] == "missile_hit" for e in g.events))
         self.assertFalse(any(e["kind"] == "missile_destroyed" for e in g.events))
