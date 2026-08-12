@@ -165,6 +165,7 @@ class Ship:
     max_hp: float = SHIP_HP
     alive: bool = True
     waypoints: List[Tuple[float, float]] = field(default_factory=list)
+    pending_dest: Optional[Tuple[float, float]] = None
     target_id: Optional[str] = None
     switch_ticks: int = 0
     fire_ticks: int = 0
@@ -208,6 +209,21 @@ class Game:
 
     # ---------- commands ----------
 
+    def apply_pending(self, ship_id: str, raw_waypoint) -> bool:
+        """Set or clear the unconfirmed destination shown to all players."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive:
+            return False
+        if raw_waypoint is None:
+            ship.pending_dest = None
+            return True
+        try:
+            bx, by = snap_to_belt(float(raw_waypoint[0]), float(raw_waypoint[1]), self.belts)
+        except (TypeError, ValueError, IndexError):
+            return False
+        ship.pending_dest = (bx, by)
+        return True
+
     def apply_cmd(self, ship_id: str, raw_waypoints: Sequence) -> bool:
         """Validate and apply a move command.
 
@@ -233,6 +249,7 @@ class Game:
             if not wps:
                 return False
             ship.waypoints = wps
+            ship.pending_dest = None
             return True
         # destination is locked: only prefix truncation or append
         if len(wps) >= 1 and wps == old[:len(wps)]:
@@ -424,6 +441,7 @@ class Game:
                 "alive": s.alive,
                 "target_id": s.target_id,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
+                "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })
         events = self.events
         self.events = []

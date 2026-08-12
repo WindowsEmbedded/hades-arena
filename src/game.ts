@@ -45,6 +45,7 @@ interface ShipSnap {
   alive: boolean;
   target_id: string | null;
   waypoints: Array<[number, number]>;
+  pending_dest: [number, number] | null;
 }
 
 interface ShotEvent {
@@ -96,6 +97,7 @@ interface RenderShip {
   maxHp: number;
   alive: boolean;
   waypoints: Array<[number, number]>;
+  pendingDest: [number, number] | null;
 }
 
 interface Beam {
@@ -310,6 +312,7 @@ export class GameScreen {
           if (me.waypoints.length === 0) {
             this.pickedBelt = belt;
             this.selectMode = 'confirming';
+            this.send({ type: 'pending', waypoint: [belt.x, belt.y] });
           } else {
             // sailing: append immediately, no confirmation
             this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
@@ -353,10 +356,11 @@ export class GameScreen {
       const me = this.ships.get(this.myShipId);
       if (!me || !me.alive) return;
       if (me.waypoints.length === 0) {
-        // destination: show the confirmation prompt
+        // destination: show the confirmation prompt and share the route
         this.pickedBelt = belt;
         this.selectMode = 'confirming';
         this.updateSelHint();
+        this.send({ type: 'pending', waypoint: [belt.x, belt.y] });
       } else {
         // sailing: append immediately, no confirmation
         this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
@@ -389,6 +393,7 @@ export class GameScreen {
     if (this.selectMode === 'confirming' && this.pickedBelt) {
       // confirm the picked destination
       this.sendCmd([[this.pickedBelt.x, this.pickedBelt.y]]);
+      this.send({ type: 'pending', waypoint: null });
       this.selectMode = 'off';
       this.pickedBelt = null;
       this.updateSelHint();
@@ -405,6 +410,7 @@ export class GameScreen {
       this.selectMode = 'off';
       this.pickedBelt = null;
       this.updateSelHint();
+      this.send({ type: 'pending', waypoint: null });
       return;
     }
     this.removeLastAppend();
@@ -447,6 +453,7 @@ export class GameScreen {
           cx: s.x, cy: s.y, tx: s.x, ty: s.y,
           heading: s.heading, targetHeading: s.heading,
           hp: s.hp, maxHp: s.max_hp, alive: s.alive, waypoints: [],
+          pendingDest: s.pending_dest,
         };
         this.ships.set(s.id, rs);
       }
@@ -457,6 +464,7 @@ export class GameScreen {
       rs.maxHp = s.max_hp;
       rs.alive = s.alive;
       rs.waypoints = s.waypoints;
+      rs.pendingDest = s.pending_dest;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -486,7 +494,15 @@ export class GameScreen {
       : '已被摧毁';
     const weapon = me && me.alive ? WEAPONS[me.weapon as WeaponKey] : null;
     const weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
-    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}`;
+    let travelLine = '';
+    if (me && me.alive && me.waypoints.length > 0) {
+      let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;
+      for (let i = 1; i < me.waypoints.length; i++) {
+        remain += Math.hypot(me.waypoints[i][0] - me.waypoints[i - 1][0], me.waypoints[i][1] - me.waypoints[i - 1][1]) / SHIP.speed;
+      }
+      travelLine = `<br>到达剩余 ${remain.toFixed(1)}s`;
+    }
+    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}${travelLine}`;
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
     this.hudRight.textContent = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
@@ -545,6 +561,7 @@ export class GameScreen {
     this.drawBelts();
     this.drawRanges();
     this.drawWaypoints();
+    this.drawPendingRoutes();
     this.drawBeams();
     this.drawShips();
   }
@@ -666,6 +683,71 @@ export class GameScreen {
     ctx.strokeStyle = '#3b82f6';
     ctx.lineWidth = 2;
     ctx.stroke();
+    const dist = Math.hypot(target.x - me.cx, target.y - me.cy);
+    const eta = dist / SHIP.speed;
+    const label = `预计 ${eta.toFixed(1)}s`;
+    ctx.font = '12px sans-serif';
+    const tw = ctx.measureText(label).width;
+    const mx = (x0 + x1) / 2;
+    const my = (y0 + y1) / 2;
+    ctx.fillStyle = 'rgba(11,16,32,0.8)';
+    ctx.fillRect(mx - tw / 2 - 5, my - 10, tw + 10, 18);
+    ctx.fillStyle = '#9cc3ff';
+    ctx.textAlign = 'center';
+    ctx.fillText(label, mx, my + 3);
+  }
+
+  private drawPendingRoutes(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const own = rs.id === this.myShipId;
+      let dest = rs.pendingDest;
+      if (own && this.selectMode === 'confirming' && this.pickedBelt) {
+        dest = [this.pickedBelt.x, this.pickedBelt.y];
+      }
+      if (!dest) continue;
+      const color = own ? 'rgba(59,130,246,0.9)' : 'rgba(229,72,77,0.75)';
+      const x0 = this.toScreenX(rs.cx);
+      const y0 = this.toScreenY(rs.cy);
+      const x1 = this.toScreenX(dest[0]);
+      const y1 = this.toScreenY(dest[1]);
+      // route line
+      ctx.beginPath();
+      ctx.setLineDash([8, 8]);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = own ? 1.8 : 1.3;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // ETA at the middle of the route
+      const dist = Math.hypot(dest[0] - rs.cx, dest[1] - rs.cy);
+      const eta = dist / SHIP.speed;
+      const mx = (x0 + x1) / 2;
+      const my = (y0 + y1) / 2;
+      const label = `预计 ${eta.toFixed(1)}s`;
+      ctx.font = '12px sans-serif';
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = 'rgba(11,16,32,0.8)';
+      ctx.fillRect(mx - tw / 2 - 5, my - 10, tw + 10, 18);
+      ctx.fillStyle = own ? '#9cc3ff' : '#ffb3b5';
+      ctx.textAlign = 'center';
+      ctx.fillText(label, mx, my + 3);
+      // rotation direction arc
+      const targetAngle = Math.atan2(dest[1] - rs.cy, dest[0] - rs.cx);
+      let diff = targetAngle - rs.heading;
+      while (diff > Math.PI) diff -= 2 * Math.PI;
+      while (diff < -Math.PI) diff += 2 * Math.PI;
+      if (Math.abs(diff) > 0.02) {
+        const R = SPRITE_W_PX / 2 + 10;
+        ctx.beginPath();
+        ctx.arc(x0, y0, R, rs.heading, rs.heading + diff, diff < 0);
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+    }
   }
 
   private drawBeams(): void {

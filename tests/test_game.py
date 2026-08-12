@@ -237,6 +237,21 @@ class DestinationRuleTest(unittest.TestCase):
         self.assertFalse(self.g.apply_cmd("1", []))
         self.assertEqual(len(self.ship.waypoints), 1)
 
+    def test_pending_destination_shared_and_cleared(self):
+        belt = self.belts[0]
+        self.assertTrue(self.g.apply_pending("1", [belt["x"], belt["y"]]))
+        self.assertEqual(self.ship.pending_dest, (belt["x"], belt["y"]))
+        snap = self.g.snapshot()
+        ship_snap = next(x for x in snap["ships"] if x["id"] == "1")
+        self.assertEqual(ship_snap["pending_dest"], [belt["x"], belt["y"]])
+        # confirm clears pending
+        self.g.apply_cmd("1", [[belt["x"], belt["y"]]])
+        self.assertIsNone(self.ship.pending_dest)
+        # explicit clear
+        self.g.apply_pending("1", [belt["x"], belt["y"]])
+        self.assertTrue(self.g.apply_pending("1", None))
+        self.assertIsNone(self.ship.pending_dest)
+
     def test_new_destination_after_arrival(self):
         self.g.apply_cmd("1", [self.b1])
         self.ship.waypoints = []  # arrived

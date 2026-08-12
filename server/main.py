@@ -122,6 +122,8 @@ async def game_loop() -> None:
                 player, msg = room.queue.get_nowait()
                 if msg.get("type") == "cmd" and player.ship_id:
                     g.apply_cmd(player.ship_id, msg.get("waypoints") or [])
+                elif msg.get("type") == "pending" and player.ship_id:
+                    g.apply_pending(player.ship_id, msg.get("waypoint"))
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -198,7 +200,7 @@ async def handler(ws) -> None:
                     if len(room.players) >= room.target_count:
                         start_game()
                     await broadcast_lobby()
-            elif mtype == "cmd":
+            elif mtype == "cmd" or mtype == "pending":
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))
