@@ -1,7 +1,7 @@
 // Values from userxinos.github.io/HadesSpace wiki data (Blue Star / BS numbers).
 export const SHIP = {
   hp: 10000,          // battleship lv7
-  speed: 200,         // AU/s
+  speed: 21,          // AU/s: crossing the map in ~90s
   accelPerTick: 40,   // SpeedIncrPerTick
   accel: 800,         // AU/s^2 (40 per 0.05s tick)
   radius: 50,         // AU

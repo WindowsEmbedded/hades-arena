@@ -14,7 +14,7 @@ TICK_RATE = 20
 TICK_DT = 1.0 / TICK_RATE
 
 # --- Blue Star combat values ---
-MAX_SPEED = 200.0          # AU/s (battleship lv7, Blue Star)
+MAX_SPEED = 21.0           # AU/s: crossing the map (~1870 AU between farthest sectors) in ~90s
 ACCEL_PER_TICK = 40.0      # SpeedIncrPerTick
 ACCEL = ACCEL_PER_TICK / TICK_DT   # AU/s^2
 SHIP_HP = 10000.0          # battleship lv7 HP
@@ -26,7 +26,10 @@ MATCH_SECONDS = 220.0      # Blue Star Lifetime
 # shrinking circle (toxic zone)
 CIRCLE_CENTER = (0.0, 0.0)
 CIRCLE_SHRINK_INTERVAL = 20.0
-CIRCLE_MIN_RADIUS = 80.0   # must reach 80 AU by the end of the match
+CIRCLE_MIN_RADIUS = 80.0   # 10th shrink lands exactly on 80 AU
+# center-sector belts: parked ships (35 AU below) must be outside the 10th circle
+CENTER_BELT_MIN_DIST = 125.0
+CENTER_BELT_MAX_DIST = 170.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
@@ -136,10 +139,9 @@ def generate_belts(rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
         cx, cy = hex_center(q, r)
         if k == 0:
             count = 3
-            max_rad = HEX_EDGE * 0.35  # closer to the middle
             for _ in range(count):
                 ang = rng.uniform(0.0, 2.0 * math.pi)
-                rad = rng.uniform(0.0, max_rad)
+                rad = rng.uniform(CENTER_BELT_MIN_DIST, CENTER_BELT_MAX_DIST)
                 x, y = cx + math.cos(ang) * rad, cy + math.sin(ang) * rad
                 belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1), "hidden": False})
                 bid += 1
@@ -214,6 +216,7 @@ class Game:
         self.circle_radius = CIRCLE_RADIUS_0
         self.circle_next_radius = max(CIRCLE_MIN_RADIUS, CIRCLE_RADIUS_0 - CIRCLE_SHRINK_AMOUNT)
         self.circle_next_shrink_at = CIRCLE_SHRINK_INTERVAL
+        self.circle_shrinks_done = 0
         self._spawn(players, spawn_positions)
 
     def _spawn(self, players, spawn_positions) -> None:
@@ -421,10 +424,23 @@ class Game:
                 ship.death_order = self._death_counter
 
     def _apply_circle(self) -> None:
-        """Shrink the circle when due; kill ships and hide belts outside it."""
-        while self.elapsed >= self.circle_next_shrink_at:
+        """Shrink the circle when due; kill ships and hide belts outside it.
+
+        Shrinks 1-10 reduce by CIRCLE_SHRINK_AMOUNT (10th lands exactly on 80 AU);
+        the 11th shrink removes all remaining area (radius 0).
+        """
+        while self.elapsed >= self.circle_next_shrink_at and self.circle_shrinks_done < 11:
+            self.circle_shrinks_done += 1
+            if self.circle_shrinks_done == 11:
+                self.circle_radius = 0.0  # removes everything
+                self.circle_next_shrink_at += CIRCLE_SHRINK_INTERVAL
+                continue
             self.circle_radius = self.circle_next_radius
-            self.circle_next_radius = max(CIRCLE_MIN_RADIUS, self.circle_next_radius - CIRCLE_SHRINK_AMOUNT)
+            if self.circle_shrinks_done == 10:
+                self.circle_radius = CIRCLE_MIN_RADIUS  # exactly 80 AU
+                self.circle_next_radius = 0.0
+            else:
+                self.circle_next_radius = max(CIRCLE_MIN_RADIUS, self.circle_next_radius - CIRCLE_SHRINK_AMOUNT)
             self.circle_next_shrink_at += CIRCLE_SHRINK_INTERVAL
         cx, cy = CIRCLE_CENTER
         for belt in self.belts:

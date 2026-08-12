@@ -41,10 +41,10 @@ class HexMapTest(unittest.TestCase):
 
 class MovementTest(unittest.TestCase):
     def test_ship_reaches_waypoint_and_stops(self):
-        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 1000.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         ship = g.ships["1"]
         ship.waypoints = [(600.0, 0.0)]
-        for _ in range(400):
+        for _ in range(2500):
             g.update()
             if not ship.waypoints:
                 break
@@ -56,10 +56,10 @@ class MovementTest(unittest.TestCase):
         self.assertLess(ship.speed, 10.0)
 
     def test_ship_rest_heading_is_45_degrees(self):
-        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 1000.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         ship = g.ships["1"]
         ship.waypoints = [(300.0, 0.0)]
-        for _ in range(400):
+        for _ in range(2500):
             g.update()
             if not ship.waypoints and ship.speed <= 0.0:
                 break
@@ -67,11 +67,11 @@ class MovementTest(unittest.TestCase):
         self.assertAlmostEqual(ship.heading, math.pi / 4.0, places=3)
 
     def test_waypoint_queue_visited_in_order(self):
-        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 1000.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         ship = g.ships["1"]
         ship.waypoints = [(500.0, 0.0), (500.0, 500.0)]
         first_done = False
-        for _ in range(800):
+        for _ in range(3000):
             g.update()
             if len(ship.waypoints) == 1 and not first_done:
                 first_done = True
@@ -168,10 +168,15 @@ class CombatTest(unittest.TestCase):
 class BeltLayoutTest(unittest.TestCase):
     def test_center_has_3_belts_near_middle(self):
         belts = game.generate_belts(random.Random(7))
-        center_belts = [b for b in belts if math.hypot(b["x"], b["y"]) < game.HEX_EDGE * 0.6]
+        centers = {game.hex_center(q, r): (q, r) for q, r, _k in game.sector_centers()}
+        center_belts = []
+        for b in belts:
+            nearest = min(centers, key=lambda c: math.hypot(b["x"] - c[0], b["y"] - c[1]))
+            if centers[nearest] == (0, 0):
+                center_belts.append(b)
         self.assertEqual(len(center_belts), 3)
         for b in center_belts:
-            self.assertLess(math.hypot(b["x"], b["y"]), game.HEX_EDGE * 0.4)
+            self.assertGreater(math.hypot(b["x"], b["y"]), game.CIRCLE_MIN_RADIUS)
 
     def test_each_sector_has_4_to_6_belts(self):
         belts = game.generate_belts(random.Random(7))
@@ -280,11 +285,11 @@ class DestinationRuleTest(unittest.TestCase):
 
 class ParkingTest(unittest.TestCase):
     def test_ship_parks_below_waypoint_after_arrival(self):
-        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 1000.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         ship = g.ships["1"]
         belt = g.belts[0]
         g.apply_cmd("1", [[belt["x"], belt["y"]]])
-        for _ in range(600):
+        for _ in range(2500):
             g.update()
             if not ship.waypoints and ship.speed <= 0.0:
                 break
@@ -293,7 +298,40 @@ class ParkingTest(unittest.TestCase):
         self.assertAlmostEqual(ship.y, belt["y"] - game.PARK_OFFSET_AU, delta=10.0)
 
 
+class MovementSpeedTest(unittest.TestCase):
+    def test_crossing_the_map_takes_about_90s(self):
+        centers = [game.hex_center(q, r) for q, r, _k in game.sector_centers()]
+        mx = max(
+            math.hypot(a[0] - b[0], a[1] - b[1])
+            for a in centers for b in centers
+        )
+        self.assertAlmostEqual(mx / game.MAX_SPEED, 90.0, delta=5.0)
+
+
 class CircleTest(unittest.TestCase):
+    def test_center_belts_park_outside_final_circle(self):
+        belts = game.generate_belts(random.Random(11))
+        centers = {game.hex_center(q, r): (q, r) for q, r, _k in game.sector_centers()}
+        center_belts = []
+        for b in belts:
+            nearest = min(centers, key=lambda c: math.hypot(b["x"] - c[0], b["y"] - c[1]))
+            if centers[nearest] == (0, 0):
+                center_belts.append(b)
+        self.assertEqual(len(center_belts), 3)
+        for b in center_belts:
+            d = math.hypot(b["x"], b["y"])
+            self.assertGreaterEqual(d, game.CENTER_BELT_MIN_DIST)
+            self.assertLessEqual(d, game.CENTER_BELT_MAX_DIST)
+            self.assertGreater(d - game.PARK_OFFSET_AU, game.CIRCLE_MIN_RADIUS)
+
+    def test_11th_shrink_removes_everything(self):
+        g = make_game(["battery", "battery"], positions=[(80.0, 0.0), (-80.0, 0.0)])
+        for _ in range(4500):  # 225s
+            if g.over:
+                break
+            g.update()
+        self.assertEqual(g.circle_radius, 0.0)
+        self.assertFalse(any(s.alive for s in g.ships.values()))
     def test_initial_circle_hugs_outermost_sectors(self):
         mx = 0.0
         for q, r, _k in game.sector_centers():
@@ -302,7 +340,7 @@ class CircleTest(unittest.TestCase):
                 a = math.pi / 3.0 * i
                 mx = max(mx, math.hypot(cx + game.HEX_EDGE * math.cos(a), cy + game.HEX_EDGE * math.sin(a)))
         self.assertAlmostEqual(game.CIRCLE_RADIUS_0, round(mx, 1), places=1)
-        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 1000.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         for q, r, _k in game.sector_centers():
             cx, cy = game.hex_center(q, r)
             for i in range(6):
@@ -361,14 +399,14 @@ class WinConditionTest(unittest.TestCase):
         self.assertEqual(g.ranking[0]["id"], "1")
         self.assertTrue(g.ranking[0]["alive"])
 
-    def test_timer_ranking_alive_players_share_first(self):
-        g = make_game(["battery", "battery"], positions=[(0.0, 80.0), (0.0, -80.0)])
+    def test_timer_expiry_11th_shrink_kills_everyone(self):
+        g = make_game(["battery", "battery"], positions=[(80.0, 0.0), (-80.0, 0.0)])
         g.elapsed = game.MATCH_SECONDS - 0.01
         g.update()
         self.assertTrue(g.over)
+        self.assertEqual(g.circle_radius, 0.0)
         self.assertEqual(len(g.ranking), 2)
-        self.assertEqual([r["rank"] for r in g.ranking], [1, 1])
-        self.assertTrue(all(r["alive"] for r in g.ranking))
+        self.assertFalse(any(r["alive"] for r in g.ranking))
 
 
 if __name__ == "__main__":

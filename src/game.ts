@@ -620,7 +620,7 @@ export class GameScreen {
     const rn = this.circle.next_radius * this.transform.scale;
     // area removed by the next shrink: red flashing semi-transparent donut
     const since = this.serverT - (this.circle.next_shrink_at - this.circle.interval);
-    const period = since < 10 ? 1.0 : 0.5;
+    const period = since < 10 ? 1.0 : 0.25;
     const visible = (since % period) < period * 0.5;
     if (visible && rn < r) {
       ctx.beginPath();
