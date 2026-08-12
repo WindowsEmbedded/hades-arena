@@ -61,6 +61,7 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "label": "火箭发射器",
         "range": 312.0, "interval": 6.0, "interval_ticks": 120,
         "max_targets": 1, "switch_ticks": 0,
+        "min_range": 156.0,
         "missile": {"speed": 25.0, "damage": 9850.0, "blast": 1200.0, "hp": 1000.0,
                     "suppression": {"damage": 2500.0, "blast": 80.0}},
     },
@@ -388,7 +389,7 @@ class Game:
         foes = [
             s for s in self.ships.values()
             if s.alive and s.player_id != ship.player_id
-            and _dist(ship.x, ship.y, s.x, s.y) <= weapon_cfg["range"]
+            and weapon_cfg.get("min_range", 0.0) <= _dist(ship.x, ship.y, s.x, s.y) <= weapon_cfg["range"]
         ]
         foes.sort(key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
         return foes
@@ -408,7 +409,9 @@ class Game:
 
         # validate current target
         tgt = self.ships.get(ship.target_id) if ship.target_id else None
-        if tgt is not None and (not tgt.alive or _dist(ship.x, ship.y, tgt.x, tgt.y) > w["range"]):
+        if tgt is not None and (not tgt.alive
+                                or _dist(ship.x, ship.y, tgt.x, tgt.y) > w["range"]
+                                or _dist(ship.x, ship.y, tgt.x, tgt.y) < w.get("min_range", 0.0)):
             ship.target_id = None
             if ship.weapon == "laser":
                 ship.laser_ramp = 0.0

@@ -724,7 +724,42 @@ export class GameScreen {
       const own = rs.id === this.myShipId;
       const sx = this.toScreenX(rs.cx);
       const sy = this.toScreenY(rs.cy);
-      const r = w.range * this.transform.scale;
+      const scale = this.transform.scale;
+
+      // rocket minimum range: black semi-transparent circle (0.6)
+      if (w.minRange) {
+        const mr = w.minRange * scale;
+        ctx.beginPath();
+        ctx.arc(sx, sy, mr, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fill();
+      }
+      // missile blast range: light red semi-transparent
+      if (w.blast) {
+        const br = w.blast * scale;
+        ctx.beginPath();
+        ctx.arc(sx, sy, br, 0, Math.PI * 2);
+        ctx.fillStyle = own ? 'rgba(255,90,90,0.10)' : 'rgba(255,90,90,0.05)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,90,90,0.4)' : 'rgba(255,90,90,0.22)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      // suppression range: light red semi-transparent
+      if (w.suppressionBlast) {
+        const sr = w.suppressionBlast * scale;
+        ctx.beginPath();
+        ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+        ctx.fillStyle = own ? 'rgba(255,120,120,0.16)' : 'rgba(255,120,120,0.08)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,120,120,0.5)' : 'rgba(255,120,120,0.28)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
+      // attack range (white)
+      const r = w.range * scale;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fillStyle = own ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)';

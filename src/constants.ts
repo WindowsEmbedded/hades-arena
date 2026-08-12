@@ -17,6 +17,9 @@ export const WEAPONS: Record<WeaponKey, {
   maxTargets: number;
   switchSeconds?: number;
   ramp?: Array<[number, number]>;
+  blast?: number;
+  suppressionBlast?: number;
+  minRange?: number;
 }> = {
   battery: {
     label: '火炮',
@@ -45,12 +48,16 @@ export const WEAPONS: Record<WeaponKey, {
     range: 234,
     interval: 10,
     maxTargets: 1,
+    blast: 600,
   },
   rocket_launcher: {
     label: '火箭发射器',
     range: 312,
     interval: 6,
     maxTargets: 1,
+    blast: 1200,
+    suppressionBlast: 80,
+    minRange: 156,
   },
 };
 
