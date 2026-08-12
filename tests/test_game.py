@@ -164,6 +164,54 @@ class CombatTest(unittest.TestCase):
         self.assertEqual(b.hp, hp_after_damage)
 
 
+class DestinationRuleTest(unittest.TestCase):
+    def setUp(self):
+        self.g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)])
+        self.ship = self.g.ships["1"]
+        self.belts = game.generate_belts()
+        self.belt_pos = [(b["x"], b["y"]) for b in self.belts]
+        self.b1 = self.belt_pos[0]
+        self.b2 = self.belt_pos[1]
+
+    def test_belts_generated_at_sector_centers(self):
+        self.assertEqual(len(self.belts), 12)
+        centers = {(round(game.hex_center(q, r)[0], 1), round(game.hex_center(q, r)[1], 1)) for q, r, _k in game.sector_centers()}
+        for b in self.belts:
+            self.assertIn((b["x"], b["y"]), centers)
+
+    def test_waypoint_snaps_to_nearest_belt(self):
+        self.assertTrue(self.g.apply_cmd("1", [[12345.0, -9999.0]]))
+        self.assertIn(tuple(self.ship.waypoints[0]), self.belt_pos)
+
+    def test_destination_locked_while_sailing(self):
+        self.g.apply_cmd("1", [self.b1])
+        before = list(self.ship.waypoints)
+        self.assertFalse(self.g.apply_cmd("1", [self.b2]))
+        self.assertEqual(self.ship.waypoints, before)
+
+    def test_append_waypoint_allowed(self):
+        self.g.apply_cmd("1", [self.b1])
+        self.assertTrue(self.g.apply_cmd("1", [self.b1, self.b2]))
+        self.assertEqual(self.ship.waypoints, [self.b1, self.b2])
+
+    def test_cancel_appended_waypoint(self):
+        self.g.apply_cmd("1", [self.b1])
+        self.g.apply_cmd("1", [self.b1, self.b2])
+        self.assertTrue(self.g.apply_cmd("1", [self.b1]))
+        self.assertEqual(self.ship.waypoints, [self.b1])
+
+    def test_cannot_stop_while_sailing(self):
+        self.g.apply_cmd("1", [self.b1])
+        self.assertFalse(self.g.apply_cmd("1", []))
+        self.assertEqual(len(self.ship.waypoints), 1)
+
+    def test_new_destination_after_arrival(self):
+        self.g.apply_cmd("1", [self.b1])
+        self.ship.waypoints = []  # arrived
+        self.assertTrue(self.g.apply_cmd("1", [self.b2]))
+        self.assertEqual(self.ship.waypoints, [self.b2])
+
+
 class WinConditionTest(unittest.TestCase):
     def test_last_ship_standing_wins(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])

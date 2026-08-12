@@ -121,15 +121,7 @@ async def game_loop() -> None:
             while not room.queue.empty():
                 player, msg = room.queue.get_nowait()
                 if msg.get("type") == "cmd" and player.ship_id:
-                    ship = g.ships.get(player.ship_id)
-                    if ship is not None and ship.alive:
-                        wps = []
-                        for item in (msg.get("waypoints") or []):
-                            try:
-                                wps.append((float(item[0]), float(item[1])))
-                            except (TypeError, ValueError, IndexError):
-                                continue
-                        ship.waypoints = wps
+                    g.apply_cmd(player.ship_id, msg.get("waypoints") or [])
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:

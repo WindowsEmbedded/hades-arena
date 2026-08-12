@@ -67,6 +67,7 @@ export interface MapInfo {
   edge: number;
   rings: number;
   sectors: Array<{ q: number; r: number; x: number; y: number }>;
+  belts: Array<{ id: number; x: number; y: number }>;
   min_x: number;
   max_x: number;
   min_y: number;
@@ -135,8 +136,8 @@ export class GameScreen {
   private dragging = false;
   private panning = false;
   private panStart: { x: number; y: number; ox: number; oy: number } | null = null;
-  private dragQueue: Array<[number, number]> = [];
-  private cursorWorld: [number, number] | null = null;
+  private pending: { x: number; y: number } | null = null;
+  private dragBelt: { x: number; y: number } | null = null;
 
   private raf = 0;
   private lastT = 0;
@@ -169,6 +170,15 @@ export class GameScreen {
     this.hudRight = doc.getElementById('hudRight') as HTMLDivElement;
 
     window.addEventListener('resize', this.resize);
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F2') {
+        e.preventDefault();
+        this.confirmPending();
+      } else if (e.key === 'F3') {
+        e.preventDefault();
+        this.cancelPendingOrAppend();
+      }
+    });
     this.bindInput();
     this.resize();
 
@@ -293,7 +303,7 @@ export class GameScreen {
       const d = Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale);
       if (d <= SPRITE_W_PX / 2 + 8) {
         this.dragging = true;
-        this.dragQueue = me.waypoints.map((p) => [p[0], p[1]]);
+        this.dragBelt = null;
         try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
       }
     });
@@ -304,37 +314,64 @@ export class GameScreen {
         return;
       }
       if (!this.dragging) return;
-      this.cursorWorld = this.toWorld(e.clientX, e.clientY);
+      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
+      this.dragBelt = this.nearestBelt(wx, wy);
     });
-    const endDrag = (e: PointerEvent): void => {
+    const endDrag = (): void => {
       if (this.panning) {
         this.panning = false;
         this.panStart = null;
         return;
       }
       if (!this.dragging) return;
-      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
-      const point: [number, number] = [wx, wy];
-      if (this.cursorWorld) {
-        this.dragQueue.push(point);
-      }
       this.dragging = false;
-      this.cursorWorld = null;
-      this.sendCmd(this.dragQueue);
-      this.dragQueue = [];
+      if (this.dragBelt) {
+        this.pending = { x: this.dragBelt.x, y: this.dragBelt.y };
+      }
+      this.dragBelt = null;
     };
     this.canvas.addEventListener('pointerup', endDrag);
     this.canvas.addEventListener('pointercancel', endDrag);
-    this.canvas.addEventListener('dblclick', (e) => {
-      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
-      const me = this.ships.get(this.myShipId);
-      if (me && me.alive && Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale) <= SPRITE_W_PX / 2 + 8) {
-        this.sendCmd([]);
-        return;
-      }
+    this.canvas.addEventListener('dblclick', () => {
       this.resize(); // reset view to fit whole map
     });
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private nearestBelt(wx: number, wy: number): { x: number; y: number } | null {
+    let best: { x: number; y: number } | null = null;
+    let bestD = Infinity;
+    for (const b of this.map.belts) {
+      const d = (b.x - wx) ** 2 + (b.y - wy) ** 2;
+      if (d < bestD) {
+        bestD = d;
+        best = { x: b.x, y: b.y };
+      }
+    }
+    return best;
+  }
+
+  private confirmPending(): void {
+    if (!this.pending) return;
+    const me = this.ships.get(this.myShipId);
+    const queue = me ? me.waypoints : [];
+    if (queue.length === 0) {
+      this.sendCmd([[this.pending.x, this.pending.y]]);
+    } else {
+      this.sendCmd([...queue, [this.pending.x, this.pending.y]]);
+    }
+    this.pending = null;
+  }
+
+  private cancelPendingOrAppend(): void {
+    if (this.pending) {
+      this.pending = null;
+      return;
+    }
+    const me = this.ships.get(this.myShipId);
+    if (!me || me.waypoints.length <= 1) return;
+    // remove the last appended waypoint (destination stays locked)
+    this.sendCmd(me.waypoints.slice(0, -1));
   }
 
   private sendCmd(waypoints: Array<[number, number]>): void {
@@ -450,6 +487,7 @@ export class GameScreen {
     ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
     this.drawMap();
+    this.drawBelts();
     this.drawRanges();
     this.drawWaypoints();
     this.drawBeams();
@@ -472,6 +510,29 @@ export class GameScreen {
       const isCenter = sec.q === 0 && sec.r === 0;
       ctx.strokeStyle = isCenter ? '#33466e' : '#1d2a45';
       ctx.stroke();
+    }
+  }
+
+  private drawBelts(): void {
+    const ctx = this.ctx;
+    for (const b of this.map.belts) {
+      const sx = this.toScreenX(b.x);
+      const sy = this.toScreenY(b.y);
+      const r = Math.max(4, 42 * this.transform.scale);
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(139,155,184,0.55)';
+      ctx.setLineDash([5, 5]);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        ctx.beginPath();
+        ctx.arc(sx + Math.cos(a) * r, sy + Math.sin(a) * r, Math.max(1.5, 3 * this.transform.scale), 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(160,172,196,0.8)';
+        ctx.fill();
+      }
     }
   }
 
@@ -508,9 +569,7 @@ export class GameScreen {
       if (!rs.alive) continue;
       const own = rs.id === this.myShipId;
       const points: Array<[number, number]> = [[rs.cx, rs.cy]];
-      const queue = own && this.dragging ? this.dragQueue : rs.waypoints;
-      for (const p of queue) points.push([p[0], p[1]]);
-      if (own && this.dragging && this.cursorWorld) points.push([this.cursorWorld[0], this.cursorWorld[1]]);
+      for (const p of rs.waypoints) points.push([p[0], p[1]]);
       if (points.length < 2) continue;
       ctx.beginPath();
       ctx.setLineDash([8, 8]);
@@ -528,6 +587,35 @@ export class GameScreen {
         ctx.fillStyle = own ? '#3b82f6' : 'rgba(229,72,77,0.8)';
         ctx.fill();
       }
+    }
+
+    // pending destination / append preview for own ship
+    const me = this.ships.get(this.myShipId);
+    if (!me || !me.alive) return;
+    const target = this.pending || (this.dragging ? this.dragBelt : null);
+    if (!target) return;
+    const x0 = this.toScreenX(me.cx);
+    const y0 = this.toScreenY(me.cy);
+    const x1 = this.toScreenX(target.x);
+    const y1 = this.toScreenY(target.y);
+    ctx.beginPath();
+    ctx.setLineDash([8, 8]);
+    ctx.strokeStyle = this.pending ? 'rgba(59,130,246,0.9)' : 'rgba(59,130,246,0.5)';
+    ctx.lineWidth = 1.5;
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x1, y1, 6, 0, Math.PI * 2);
+    ctx.strokeStyle = '#3b82f6';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    if (this.pending) {
+      ctx.font = '13px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#dbe4f3';
+      ctx.fillText('F2 确认 · F3 取消', x0, y0 - SPRITE_H_PX / 2 - 16);
     }
   }
 

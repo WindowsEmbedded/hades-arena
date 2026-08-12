@@ -83,6 +83,23 @@ def map_bounds() -> Dict[str, float]:
     }
 
 
+def generate_belts() -> List[Dict[str, Any]]:
+    """Asteroid belts: fixed waypoint destinations (ring 1 + every other ring 2)."""
+    ring1 = [(q, r) for q, r, k in sector_centers() if k == 1]
+    ring2 = sorted([(q, r) for q, r, k in sector_centers() if k == 2])[::2]
+    belts = []
+    for q, r in ring1 + ring2:
+        x, y = hex_center(q, r)
+        belts.append({"id": len(belts) + 1, "x": round(x, 1), "y": round(y, 1)})
+    return belts
+
+
+def snap_to_belt(x: float, y: float) -> Tuple[float, float]:
+    belts = generate_belts()
+    best = min(belts, key=lambda b: (b["x"] - x) ** 2 + (b["y"] - y) ** 2)
+    return best["x"], best["y"]
+
+
 def map_info() -> Dict[str, Any]:
     sectors = [
         {"q": q, "r": r, "x": round(cx, 1), "y": round(cy, 1)}
@@ -93,6 +110,7 @@ def map_info() -> Dict[str, Any]:
         "edge": HEX_EDGE,
         "rings": HEX_RINGS,
         "sectors": sectors,
+        "belts": generate_belts(),
         **map_bounds(),
     }
 
@@ -158,6 +176,43 @@ class Game:
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
             self.ships[ship.id] = ship
+
+    # ---------- commands ----------
+
+    def apply_cmd(self, ship_id: str, raw_waypoints: Sequence) -> bool:
+        """Validate and apply a move command.
+
+        Rules:
+        - waypoints must snap to asteroid belts;
+        - idle ship: first command sets the destination (belts only);
+        - sailing ship: destination is locked; only append new belts or
+          truncate appended tail (keep at least the destination).
+        """
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive:
+            return False
+        wps: List[Tuple[float, float]] = []
+        for item in raw_waypoints:
+            try:
+                bx, by = snap_to_belt(float(item[0]), float(item[1]))
+            except (TypeError, ValueError, IndexError):
+                continue
+            if not wps or (bx, by) != wps[-1]:
+                wps.append((bx, by))
+        old = list(ship.waypoints)
+        if not old:
+            if not wps:
+                return False
+            ship.waypoints = wps
+            return True
+        # destination is locked: only prefix truncation or append
+        if len(wps) >= 1 and wps == old[:len(wps)]:
+            ship.waypoints = wps
+            return True
+        if len(wps) > len(old) and wps[:len(old)] == old:
+            ship.waypoints = wps
+            return True
+        return False
 
     # ---------- simulation ----------
 
