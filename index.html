@@ -64,6 +64,12 @@
       background: rgba(11,16,32,.72); border: 1px solid #26334f;
       border-radius: 8px; padding: 8px 12px;
     }
+    #selHint {
+      position: absolute; top: 64px; left: 50%; transform: translateX(-50%);
+      background: rgba(59,130,246,.9); color: #fff; padding: 8px 16px;
+      border-radius: 8px; font-size: 14px; display: none; z-index: 5;
+      pointer-events: none; white-space: nowrap;
+    }
     #hint {
       position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
       background: rgba(11,16,32,.72); border: 1px solid #26334f;
@@ -124,7 +130,8 @@
       <div class="box" id="hudLeft"></div>
       <div class="box" id="hudRight"></div>
     </div>
-    <div id="hint">拖拽或 F2 选目的地 · 航行中拖拽/F2 追加路径点 · F3 移除追加路径点 · 滚轮缩放 · 中键平移 · 武器自动索敌</div>
+    <div id="selHint"></div>
+    <div id="hint">拖拽/F2 选择目的地（F2 确认）· 航行中拖拽或单击追加（免确认）· ESC/F3 取消 · 滚轮缩放 · 中键平移</div>
     <div id="overlay" hidden>
       <div class="panel">
         <h1>对战结束</h1>

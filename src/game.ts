@@ -138,6 +138,8 @@ export class GameScreen {
   private panStart: { x: number; y: number; ox: number; oy: number } | null = null;
   private lastCursor: { x: number; y: number } | null = null;
   private dragBelt: { x: number; y: number } | null = null;
+  private selectMode: 'off' | 'picking' | 'confirming' = 'off';
+  private pickedBelt: { x: number; y: number } | null = null;
 
   private raf = 0;
   private lastT = 0;
@@ -146,6 +148,7 @@ export class GameScreen {
   private rankingEl: HTMLDivElement;
   private hudLeft: HTMLDivElement;
   private hudRight: HTMLDivElement;
+  private selHintEl: HTMLDivElement;
   private spriteBlue: HTMLCanvasElement | null = null;
   private spriteRed: HTMLCanvasElement | null = null;
 
@@ -168,15 +171,16 @@ export class GameScreen {
     this.rankingEl = doc.getElementById('ranking') as HTMLDivElement;
     this.hudLeft = doc.getElementById('hudLeft') as HTMLDivElement;
     this.hudRight = doc.getElementById('hudRight') as HTMLDivElement;
+    this.selHintEl = doc.getElementById('selHint') as HTMLDivElement;
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', (e) => {
       if (e.key === 'F2') {
         e.preventDefault();
-        this.selectDestinationAtCursor();
-      } else if (e.key === 'F3') {
+        this.handleF2();
+      } else if (e.key === 'F3' || e.key === 'Escape') {
         e.preventDefault();
-        this.removeLastAppend();
+        this.handleF3OrEsc();
       }
     });
     this.bindInput();
@@ -300,6 +304,21 @@ export class GameScreen {
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
       if (!me || !me.alive) return;
+      if (this.selectMode === 'picking') {
+        const belt = this.nearestBelt(wx, wy);
+        if (belt) {
+          if (me.waypoints.length === 0) {
+            this.pickedBelt = belt;
+            this.selectMode = 'confirming';
+          } else {
+            // sailing: append immediately, no confirmation
+            this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
+            this.selectMode = 'off';
+          }
+          this.updateSelHint();
+        }
+        return;
+      }
       const d = Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale);
       if (d <= SPRITE_W_PX / 2 + 8) {
         this.dragging = true;
@@ -334,8 +353,12 @@ export class GameScreen {
       const me = this.ships.get(this.myShipId);
       if (!me || !me.alive) return;
       if (me.waypoints.length === 0) {
-        this.sendCmd([[belt.x, belt.y]]);
+        // destination: show the confirmation prompt
+        this.pickedBelt = belt;
+        this.selectMode = 'confirming';
+        this.updateSelHint();
       } else {
+        // sailing: append immediately, no confirmation
         this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
       }
     };
@@ -360,18 +383,31 @@ export class GameScreen {
     return best;
   }
 
-  private selectDestinationAtCursor(): void {
-    if (!this.lastCursor) return;
-    const [wx, wy] = this.toWorld(this.lastCursor.x, this.lastCursor.y);
-    const belt = this.nearestBelt(wx, wy);
-    if (!belt) return;
+  private handleF2(): void {
     const me = this.ships.get(this.myShipId);
     if (!me || !me.alive) return;
-    if (me.waypoints.length === 0) {
-      this.sendCmd([[belt.x, belt.y]]);
-    } else {
-      this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
+    if (this.selectMode === 'confirming' && this.pickedBelt) {
+      // confirm the picked destination
+      this.sendCmd([[this.pickedBelt.x, this.pickedBelt.y]]);
+      this.selectMode = 'off';
+      this.pickedBelt = null;
+      this.updateSelHint();
+      return;
     }
+    // enter pick mode: click an asteroid, then F2 again to confirm
+    this.selectMode = 'picking';
+    this.pickedBelt = null;
+    this.updateSelHint();
+  }
+
+  private handleF3OrEsc(): void {
+    if (this.selectMode !== 'off') {
+      this.selectMode = 'off';
+      this.pickedBelt = null;
+      this.updateSelHint();
+      return;
+    }
+    this.removeLastAppend();
   }
 
   private removeLastAppend(): void {
@@ -379,6 +415,18 @@ export class GameScreen {
     if (!me || me.waypoints.length <= 1) return;
     // remove the last appended waypoint (destination stays locked)
     this.sendCmd(me.waypoints.slice(0, -1));
+  }
+
+  private updateSelHint(): void {
+    if (this.selectMode === 'picking') {
+      this.selHintEl.textContent = '请单击选择小行星（ESC/F3 取消）';
+      this.selHintEl.style.display = 'block';
+    } else if (this.selectMode === 'confirming') {
+      this.selHintEl.textContent = '再次按 F2 确认 · ESC/F3 取消';
+      this.selHintEl.style.display = 'block';
+    } else {
+      this.selHintEl.style.display = 'none';
+    }
   }
 
   private sendCmd(waypoints: Array<[number, number]>): void {
@@ -525,19 +573,19 @@ export class GameScreen {
     for (const b of this.map.belts) {
       const sx = this.toScreenX(b.x);
       const sy = this.toScreenY(b.y);
-      const r = Math.max(4, 42 * this.transform.scale);
+      const r = Math.max(4, 26 * this.transform.scale);
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
-      ctx.strokeStyle = 'rgba(139,155,184,0.55)';
-      ctx.setLineDash([5, 5]);
+      ctx.fillStyle = '#79849b';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(30,38,58,0.85)';
       ctx.lineWidth = 1;
       ctx.stroke();
-      ctx.setLineDash([]);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
+      // craters
+      ctx.fillStyle = 'rgba(30,38,58,0.35)';
+      for (const [ox, oy, cr] of [[-r * 0.35, -r * 0.25, r * 0.16], [r * 0.3, r * 0.2, r * 0.13], [r * 0.05, -r * 0.45, r * 0.1]] as Array<[number, number, number]>) {
         ctx.beginPath();
-        ctx.arc(sx + Math.cos(a) * r, sy + Math.sin(a) * r, Math.max(1.5, 3 * this.transform.scale), 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(160,172,196,0.8)';
+        ctx.arc(sx + ox, sy + oy, cr, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -596,10 +644,10 @@ export class GameScreen {
       }
     }
 
-    // drag preview for own ship
+    // destination preview for own ship
     const me = this.ships.get(this.myShipId);
     if (!me || !me.alive) return;
-    const target = this.dragging ? this.dragBelt : null;
+    const target = this.selectMode === 'confirming' ? this.pickedBelt : (this.dragging ? this.dragBelt : null);
     if (!target) return;
     const x0 = this.toScreenX(me.cx);
     const y0 = this.toScreenY(me.cy);

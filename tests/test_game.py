@@ -52,7 +52,7 @@ class MovementTest(unittest.TestCase):
         for _ in range(30):  # let the ship brake to a stop
             g.update()
         self.assertAlmostEqual(ship.x, 600.0, delta=15.0)
-        self.assertAlmostEqual(ship.y, 0.0, delta=15.0)
+        self.assertAlmostEqual(ship.y, -game.PARK_OFFSET_AU, delta=15.0)
         self.assertLess(ship.speed, 10.0)
 
     def test_ship_rest_heading_is_45_degrees(self):
@@ -80,7 +80,7 @@ class MovementTest(unittest.TestCase):
                 break
         self.assertFalse(ship.waypoints)
         self.assertAlmostEqual(ship.x, 500.0, delta=8.0)
-        self.assertAlmostEqual(ship.y, 500.0, delta=8.0)
+        self.assertAlmostEqual(ship.y, 500.0 - game.PARK_OFFSET_AU, delta=8.0)
 
 
 class CombatTest(unittest.TestCase):
@@ -242,6 +242,21 @@ class DestinationRuleTest(unittest.TestCase):
         self.ship.waypoints = []  # arrived
         self.assertTrue(self.g.apply_cmd("1", [self.b2]))
         self.assertEqual(self.ship.waypoints, [self.b2])
+
+
+class ParkingTest(unittest.TestCase):
+    def test_ship_parks_below_waypoint_after_arrival(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)])
+        ship = g.ships["1"]
+        belt = g.belts[0]
+        g.apply_cmd("1", [[belt["x"], belt["y"]]])
+        for _ in range(600):
+            g.update()
+            if not ship.waypoints and ship.speed <= 0.0:
+                break
+        self.assertFalse(ship.waypoints)
+        self.assertAlmostEqual(ship.x, belt["x"], delta=10.0)
+        self.assertAlmostEqual(ship.y, belt["y"] - game.PARK_OFFSET_AU, delta=10.0)
 
 
 class WinConditionTest(unittest.TestCase):

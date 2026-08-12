@@ -20,6 +20,7 @@ ACCEL = ACCEL_PER_TICK / TICK_DT   # AU/s^2
 SHIP_HP = 10000.0          # battleship lv7 HP
 SHIP_RADIUS = 50.0         # AU (rendering / hit visuals only)
 ARRIVE_EPS = 2.0           # AU
+PARK_OFFSET_AU = 35.0      # ship parks below the asteroid after arrival
 MATCH_SECONDS = 220.0      # Blue Star Lifetime
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
@@ -266,6 +267,10 @@ class Game:
             if d <= ARRIVE_EPS or d <= ship.speed * dt:
                 ship.x, ship.y = tx, ty
                 ship.waypoints.pop(0)
+                ship.speed = 0.0  # stop at each waypoint
+                if not ship.waypoints:
+                    ship.y -= PARK_OFFSET_AU  # park below the asteroid
+                    ship.heading = math.pi / 4.0  # rest orientation
                 return
             braking = ship.speed * ship.speed / (2.0 * ACCEL)
             if d <= braking:
