@@ -284,6 +284,24 @@ class DestinationRuleTest(unittest.TestCase):
 
 
 class ParkingTest(unittest.TestCase):
+    def test_two_ships_stack_at_same_asteroid(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 500.0)])
+        belt = g.belts[0]
+        g._park_ship(g.ships["1"], belt["x"], belt["y"])
+        g._park_ship(g.ships["2"], belt["x"], belt["y"])
+        self.assertAlmostEqual(g.ships["1"].y, belt["y"] - game.PARK_OFFSET_AU, places=1)
+        self.assertAlmostEqual(g.ships["2"].y, belt["y"] - 2 * game.PARK_OFFSET_AU, places=1)
+
+    def test_parking_slot_reused_after_departure(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (0.0, 500.0), (0.0, 900.0)])
+        belt = g.belts[0]
+        g._park_ship(g.ships["1"], belt["x"], belt["y"])  # slot 0
+        g._park_ship(g.ships["2"], belt["x"], belt["y"])  # slot 1
+        g._unpark_ship(g.ships["1"])                          # frees slot 0
+        g._park_ship(g.ships["3"], belt["x"], belt["y"])  # takes slot 0
+        self.assertAlmostEqual(g.ships["3"].y, belt["y"] - game.PARK_OFFSET_AU, places=1)
+        self.assertAlmostEqual(g.ships["2"].y, belt["y"] - 2 * game.PARK_OFFSET_AU, places=1)
     def test_ship_parks_below_waypoint_after_arrival(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (0.0, 350.0)])
         ship = g.ships["1"]

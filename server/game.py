@@ -205,6 +205,8 @@ class Ship:
     waypoints: List[Tuple[float, float]] = field(default_factory=list)
     pending_dest: Optional[Tuple[float, float]] = None
     pending_prev_heading: Optional[float] = None
+    parked_at: Optional[Tuple[float, float]] = None
+    parked_slot: Optional[int] = None
     target_id: Optional[str] = None
     switch_ticks: int = 0
     fire_ticks: int = 0
@@ -250,6 +252,7 @@ class Game:
         self.circle_shrinks_done = 0
         self.missiles: List[Missile] = []
         self._missile_id = 0
+        self._parked_slots: Dict[Tuple[float, float], List[int]] = {}
         self._spawn(players, spawn_positions)
 
     def _spawn(self, players, spawn_positions) -> None:
@@ -320,6 +323,7 @@ class Game:
         if not old:
             if not wps:
                 return False
+            self._unpark_ship(ship)
             ship.waypoints = wps
             ship.pending_dest = None
             ship.pending_prev_heading = None
@@ -362,7 +366,7 @@ class Game:
                 ship.waypoints.pop(0)
                 ship.speed = 0.0  # stop at each waypoint
                 if not ship.waypoints:
-                    ship.y -= PARK_OFFSET_AU  # park below the asteroid
+                    self._park_ship(ship, tx, ty)
                     ship.heading = math.pi / 4.0  # rest orientation
                 return
             braking = ship.speed * ship.speed / (2.0 * ACCEL)
@@ -474,6 +478,28 @@ class Game:
                         self._destroy_missile(ms, ship)
                     ship.fire_ticks = w["interval_ticks"]
 
+    def _park_ship(self, ship: Ship, ax: float, ay: float) -> None:
+        """Park the ship below the asteroid, stacked under earlier arrivals."""
+        key = (round(ax, 1), round(ay, 1))
+        slots = self._parked_slots.setdefault(key, [])
+        slot = 0
+        while slot in slots:
+            slot += 1
+        slots.append(slot)
+        ship.parked_at = key
+        ship.parked_slot = slot
+        ship.x = ax
+        ship.y = ay - PARK_OFFSET_AU * (slot + 1)
+
+    def _unpark_ship(self, ship: Ship) -> None:
+        if ship.parked_at is None:
+            return
+        slots = self._parked_slots.get(ship.parked_at)
+        if slots is not None and ship.parked_slot in slots:
+            slots.remove(ship.parked_slot)
+        ship.parked_at = None
+        ship.parked_slot = None
+
     def _apply_damage(self, target: Ship, dmg: float) -> None:
         target.hp -= dmg
 
@@ -538,6 +564,7 @@ class Game:
                 ship.alive = False
                 ship.waypoints = []
                 ship.target_id = None
+                self._unpark_ship(ship)
                 self._death_counter += 1
                 ship.death_order = self._death_counter
 
