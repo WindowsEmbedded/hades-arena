@@ -18,6 +18,7 @@ export class Lobby {
   private onConnectClick?: (url: string, name: string, weapon: string) => void;
   private onStart?: (count: number) => void;
   private onTestWindow?: (weapon: string) => void;
+  private onWeaponChange?: (weapon: string) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
@@ -38,6 +39,7 @@ export class Lobby {
     onConnect?: (url: string, name: string, weapon: string) => void;
     onStart?: (count: number) => void;
     onTestWindow?: (weapon: string) => void;
+    onWeaponChange?: (weapon: string) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
@@ -52,6 +54,7 @@ export class Lobby {
     this.onConnectClick = opts.onConnect;
     this.onStart = opts.onStart;
     this.onTestWindow = opts.onTestWindow;
+    this.onWeaponChange = opts.onWeaponChange;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -89,6 +92,10 @@ export class Lobby {
 
     this.testWindowBtn.addEventListener('click', () => {
       this.onTestWindow?.(this.weapon.value);
+    });
+
+    this.weapon.addEventListener('change', () => {
+      this.onWeaponChange?.(this.weapon.value);
     });
 
     if (opts.autojoin) {

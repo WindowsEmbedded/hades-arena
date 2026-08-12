@@ -44,6 +44,7 @@ const lobby = new Lobby(document, {
     conn.onMessage = handleMessage;
   },
   onStart: (count) => conn?.send({ type: 'start', player_count: count }),
+  onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 

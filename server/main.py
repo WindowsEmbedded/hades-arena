@@ -200,6 +200,11 @@ async def handler(ws) -> None:
                     if len(room.players) >= room.target_count:
                         start_game()
                     await broadcast_lobby()
+            elif mtype == "set_weapon":
+                player = room.players.get(ws)
+                if player is not None and room.status != "playing":
+                    player.weapon = _normalize_weapon(msg.get("weapon"))
+                    await broadcast_lobby()
             elif mtype == "cmd" or mtype == "pending":
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
