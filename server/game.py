@@ -465,6 +465,19 @@ class Game:
                     self._launch_missile(ship, tgt, w)
                     ship.fire_ticks = w["interval_ticks"]
                 return
+            if ship.weapon == "pulse":
+                # fires every 12s cycle from match start, regardless of targets;
+                # damages every enemy ship in range (missiles excluded)
+                foes = self._enemies_in_range(ship, w)
+                dmg = w["dps"] * w["interval"] * ship.damage_mult
+                self.events.append({"kind": "pulse", "from": ship.id,
+                                    "x": ship.x, "y": ship.y, "range": w["range"]})
+                for f in foes:
+                    self._apply_damage(f, dmg)
+                    self.events.append({"kind": "shot", "from": ship.id,
+                                        "to": f.id, "weapon": ship.weapon})
+                ship.fire_ticks = w["interval_ticks"]
+                return
             # regular weapon: keep attacking its ship target; missiles are only
             # intercepted when the weapon is idle (no ship target in range)
             tgt = self.ships.get(ship.target_id) if ship.target_id else None
@@ -497,15 +510,6 @@ class Game:
                         for _tid, obj in targets:
                             dmg = w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base stage
                             self._apply_target_damage(ship, obj, dmg)
-                elif ship.weapon == "pulse":
-                    # AOE: every enemy ship in range takes the full pulse damage (missiles excluded)
-                    foes = self._enemies_in_range(ship, w)
-                    if foes:
-                        dmg = w["dps"] * w["interval"] * ship.damage_mult
-                        for f in foes:
-                            self._apply_damage(f, dmg)
-                            self.events.append({"kind": "shot", "from": ship.id,
-                                                "to": f.id, "weapon": ship.weapon})
                 else:
                     if ship.weapon == "laser":
                         dps = self._laser_dps(ship)
@@ -742,6 +746,7 @@ class Game:
                 "alive": s.alive,
                 "target_id": s.target_id,
                 "laser_ramp": round(s.laser_ramp, 2),
+                "fire_ticks": s.fire_ticks,
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],

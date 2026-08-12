@@ -426,6 +426,13 @@ class PulseTest(unittest.TestCase):
         for i in range(2, 5):
             self.assertAlmostEqual(g.ships[str(i)].hp, 10000.0 - 18000.0, places=1)
 
+    def test_pulse_fires_even_without_targets(self):
+        g = make_game(["pulse", "battery"], positions=[(0.0, 0.0), (1000.0, 0.0)])
+        for _ in range(240):  # 12s
+            g.update()
+        self.assertTrue(any(e["kind"] == "pulse" for e in g.events))
+        self.assertEqual(g.ships["2"].hp, 10000.0)  # far enemy untouched
+
     def test_pulse_damage_equals_dps_times_interval(self):
         g = make_game(["pulse", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
         g.ships["2"].fire_ticks = 10 ** 9

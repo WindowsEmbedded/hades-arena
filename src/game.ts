@@ -57,6 +57,7 @@ interface ShipSnap {
   laser_ramp: number;
   dual_ramps: number[];
   damage_mult: number;
+  fire_ticks: number;
 }
 
 interface ShotEvent {
@@ -68,6 +69,7 @@ interface ShotEvent {
   to_y?: number;
   x?: number;
   y?: number;
+  range?: number;
 }
 
 interface MissileSnap {
@@ -87,6 +89,14 @@ interface Explosion {
   y: number;
   t0: number;
   weapon: string;
+}
+
+interface PulseFx {
+  x: number;
+  y: number;
+  range: number;
+  color: string;
+  t0: number;
 }
 
 interface CircleInfo {
@@ -149,6 +159,7 @@ interface RenderShip {
   laserRamp: number;
   dualRamps: number[];
   damageMult: number;
+  fireTicks: number;
 }
 
 interface Beam {
@@ -198,6 +209,7 @@ export class GameScreen {
   private serverT = 0;
   private missiles: MissileSnap[] = [];
   private explosions: Explosion[] = [];
+  private pulses: PulseFx[] = [];
 
   private raf = 0;
   private lastT = 0;
@@ -535,6 +547,7 @@ export class GameScreen {
           laserRamp: s.laser_ramp || 0,
           dualRamps: s.dual_ramps || [0, 0],
           damageMult: s.damage_mult || 1,
+          fireTicks: s.fire_ticks || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -551,6 +564,7 @@ export class GameScreen {
       rs.laserRamp = s.laser_ramp || 0;
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
+      rs.fireTicks = s.fire_ticks || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -579,6 +593,12 @@ export class GameScreen {
         });
       } else if (ev.kind === 'missile_hit' || ev.kind === 'missile_destroyed') {
         this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: ev.weapon || '' });
+      } else if (ev.kind === 'pulse') {
+        this.pulses.push({
+          x: ev.x || 0, y: ev.y || 0, range: ev.range || 120,
+          color: ev.from === this.myShipId ? '#80D8FB' : '#FF608E',
+          t0: now,
+        });
       }
     }
     if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
@@ -617,7 +637,8 @@ export class GameScreen {
         weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
       } else if (me.weapon === 'battery' || me.weapon === 'pulse') {
         const dps = (w.dps || 0) * mult;
-        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}`;
+        const cd = me.weapon === 'pulse' ? ` · 剩余 ${(me.fireTicks * 0.05).toFixed(1)}s` : '';
+        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}${cd}`;
       } else if (me.weapon === 'mass_battery') {
         const dps = (w.dps || 0) * mult;
         weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
@@ -703,6 +724,7 @@ export class GameScreen {
     this.drawShipWarnings();
     this.drawMissiles();
     this.drawExplosions();
+    this.drawPulses();
   }
 
   private drawMap(): void {
@@ -938,7 +960,7 @@ export class GameScreen {
       ctx.lineTo(this.toScreenX(b.x2), this.toScreenY(b.y2));
       ctx.strokeStyle = b.color;
       ctx.globalAlpha = alpha * 0.85;
-      ctx.lineWidth = b.weapon === 'laser' ? 2.5 : 1.5;
+      ctx.lineWidth = b.weapon === 'laser' ? 2.5 : b.weapon === 'pulse' ? 3 : 1.5;
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
@@ -1101,6 +1123,31 @@ export class GameScreen {
       ctx.arc(this.toScreenX(e.x), this.toScreenY(e.y), 2 + 14 * p, 0, Math.PI * 2);
       ctx.fillStyle = `rgba(255,200,120,${(1 - p) * 0.8})`;
       ctx.fill();
+    }
+  }
+
+  private drawPulses(): void {
+    const now = performance.now();
+    this.pulses = this.pulses.filter((p) => now - p.t0 < 600);
+    const ctx = this.ctx;
+    for (const p of this.pulses) {
+      const k = (now - p.t0) / 600;
+      const r = Math.max(2, p.range * this.transform.scale * k);
+      const x = this.toScreenX(p.x);
+      const y = this.toScreenY(p.y);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0, Math.PI * 2);
+      ctx.strokeStyle = p.color;
+      ctx.globalAlpha = (1 - k) * 0.9;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      ctx.beginPath();
+      ctx.arc(x, y, r * 0.92, 0, Math.PI * 2);
+      ctx.fillStyle = p.color;
+      ctx.globalAlpha = (1 - k) * 0.12;
+      ctx.fill();
+      ctx.globalAlpha = 1;
     }
   }
 }
