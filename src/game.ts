@@ -251,20 +251,20 @@ export class GameScreen {
     const img = new Image();
     img.src = 'img/Battleship_lv7.png';
     img.onload = () => {
-      this.spriteBlue = tintImage(img, '#3b82f6');
-      this.spriteRed = tintImage(img, '#e5484d');
+      this.spriteBlue = tintImage(img, '#80D8FB');
+      this.spriteRed = tintImage(img, '#FF608E');
     };
     const dartImg = new Image();
     dartImg.src = 'img/DartRocket.png';
     dartImg.onload = () => {
-      this.dartBlue = tintImage(dartImg, '#3b82f6');
-      this.dartRed = tintImage(dartImg, '#e5484d');
+      this.dartBlue = tintImage(dartImg, '#80D8FB');
+      this.dartRed = tintImage(dartImg, '#FF608E');
     };
     const rocketImg = new Image();
     rocketImg.src = 'img/BomberRocket.png';
     rocketImg.onload = () => {
-      this.rocketBlue = tintImage(rocketImg, '#3b82f6');
-      this.rocketRed = tintImage(rocketImg, '#e5484d');
+      this.rocketBlue = tintImage(rocketImg, '#80D8FB');
+      this.rocketRed = tintImage(rocketImg, '#FF608E');
     };
   }
 
@@ -574,7 +574,7 @@ export class GameScreen {
         const dur = ev.weapon === 'laser' ? 0.35 : 0.25;
         this.beams.push({
           x1: a.cx, y1: a.cy, x2: tx, y2: ty,
-          color: ev.from === this.myShipId ? '#3b82f6' : '#e5484d',
+          color: ev.from === this.myShipId ? '#80D8FB' : '#FF608E',
           t0: now, dur, weapon: ev.weapon,
         });
       } else if (ev.kind === 'missile_hit' || ev.kind === 'missile_destroyed') {
@@ -745,7 +745,7 @@ export class GameScreen {
     // current circle (blue)
     ctx.beginPath();
     ctx.arc(cx, cy, r, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(59,130,246,0.55)';
+    ctx.strokeStyle = 'rgba(128,216,251,0.55)';
     ctx.lineWidth = 2;
     ctx.stroke();
   }
@@ -822,7 +822,7 @@ export class GameScreen {
       if (points.length < 2) continue;
       ctx.beginPath();
       ctx.setLineDash([8, 8]);
-      ctx.strokeStyle = own ? 'rgba(59,130,246,0.85)' : 'rgba(229,72,77,0.6)';
+      ctx.strokeStyle = own ? 'rgba(128,216,251,0.85)' : 'rgba(255,96,142,0.6)';
       ctx.lineWidth = own ? 1.5 : 1.2;
       ctx.moveTo(this.toScreenX(points[0][0]), this.toScreenY(points[0][1]));
       for (let i = 1; i < points.length; i++) {
@@ -833,7 +833,7 @@ export class GameScreen {
       for (let i = 1; i < points.length; i++) {
         ctx.beginPath();
         ctx.arc(this.toScreenX(points[i][0]), this.toScreenY(points[i][1]), 3, 0, Math.PI * 2);
-        ctx.fillStyle = own ? '#3b82f6' : 'rgba(229,72,77,0.8)';
+        ctx.fillStyle = own ? '#80D8FB' : 'rgba(255,96,142,0.8)';
         ctx.fill();
       }
     }
@@ -849,7 +849,7 @@ export class GameScreen {
     const y1 = this.toScreenY(target.y);
     ctx.beginPath();
     ctx.setLineDash([8, 8]);
-    ctx.strokeStyle = 'rgba(59,130,246,0.5)';
+    ctx.strokeStyle = 'rgba(128,216,251,0.5)';
     ctx.lineWidth = 1.5;
     ctx.moveTo(x0, y0);
     ctx.lineTo(x1, y1);
@@ -857,7 +857,7 @@ export class GameScreen {
     ctx.setLineDash([]);
     ctx.beginPath();
     ctx.arc(x1, y1, 6, 0, Math.PI * 2);
-    ctx.strokeStyle = '#3b82f6';
+    ctx.strokeStyle = '#80D8FB';
     ctx.lineWidth = 2;
     ctx.stroke();
     const dist = Math.hypot(target.x - me.cx, target.y - me.cy);
@@ -884,7 +884,7 @@ export class GameScreen {
         dest = [this.pickedBelt.x, this.pickedBelt.y];
       }
       if (!dest) continue;
-      const color = own ? 'rgba(59,130,246,0.9)' : 'rgba(229,72,77,0.75)';
+      const color = own ? 'rgba(128,216,251,0.9)' : 'rgba(255,96,142,0.75)';
       const x0 = this.toScreenX(rs.cx);
       const y0 = this.toScreenY(rs.cy);
       const x1 = this.toScreenX(dest[0]);
@@ -963,13 +963,6 @@ export class GameScreen {
         ctx.rotate(Math.PI / 2 - rs.heading + SPRITE_TILT_RAD); // sprite nose points up
         ctx.drawImage(sprite, -dw / 2, -dh / 2, dw, dh);
         ctx.restore();
-        if (own) {
-          ctx.beginPath();
-          ctx.ellipse(x, y, dw / 2, dh / 2, 0, 0, Math.PI * 2);
-          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-        }
         topOffset = dh / 2;
       } else {
         const r = 14;
@@ -985,8 +978,8 @@ export class GameScreen {
 
       // center dot
       ctx.beginPath();
-      ctx.arc(x, y, 3, 0, Math.PI * 2);
-      ctx.fillStyle = '#ffffff';
+      ctx.arc(x, y, 2, 0, Math.PI * 2);
+      ctx.fillStyle = '#000000';
       ctx.fill();
       ctx.strokeStyle = 'rgba(0,0,0,0.5)';
       ctx.lineWidth = 1;
@@ -1000,7 +993,7 @@ export class GameScreen {
       const ratio = Math.max(0, Math.min(1, rs.hp / rs.maxHp));
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#e5484d';
+      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#FF608E';
       ctx.fillRect(bx, by, bw * ratio, bh);
     }
   }
@@ -1034,7 +1027,7 @@ export class GameScreen {
       // straight-line path (not homing)
       ctx.beginPath();
       ctx.setLineDash([3, 5]);
-      ctx.strokeStyle = own ? 'rgba(59,130,246,0.35)' : 'rgba(229,72,77,0.35)';
+      ctx.strokeStyle = own ? 'rgba(128,216,251,0.35)' : 'rgba(255,96,142,0.35)';
       ctx.lineWidth = 1;
       ctx.moveTo(x, y);
       ctx.lineTo(dx, dy);
@@ -1077,7 +1070,7 @@ export class GameScreen {
       } else {
         ctx.beginPath();
         ctx.arc(x, y, 4, 0, Math.PI * 2);
-        ctx.fillStyle = own ? '#3b82f6' : '#e5484d';
+        ctx.fillStyle = own ? '#80D8FB' : '#FF608E';
         ctx.fill();
       }
       // HP bar above the missile
@@ -1088,7 +1081,7 @@ export class GameScreen {
       const ratio = ms.max_hp > 0 ? Math.max(0, Math.min(1, ms.hp / ms.max_hp)) : 0;
       ctx.fillStyle = 'rgba(0,0,0,0.6)';
       ctx.fillRect(bx, by, bw, bh);
-      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#e5484d';
+      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#FF608E';
       ctx.fillRect(bx, by, bw * ratio, bh);
     }
   }
