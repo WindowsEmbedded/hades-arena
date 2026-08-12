@@ -23,6 +23,11 @@ ARRIVE_EPS = 2.0           # AU
 PARK_OFFSET_AU = 35.0      # ship parks below the asteroid after arrival
 MATCH_SECONDS = 220.0      # Blue Star Lifetime
 
+# shrinking circle (toxic zone)
+CIRCLE_CENTER = (0.0, 0.0)
+CIRCLE_SHRINK_INTERVAL = 20.0
+CIRCLE_MIN_RADIUS = 80.0   # must reach 80 AU by the end of the match
+
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
 
@@ -68,6 +73,22 @@ def sector_centers() -> List[Tuple[int, int, int]]:
                 if max(abs(q), abs(r), abs(s)) == k:
                     out.append((q, r, k))
     return out
+
+
+def _map_radius() -> float:
+    """Tightest circle (map center) covering every sector vertex."""
+    mx = 0.0
+    for q, r, _k in sector_centers():
+        cx, cy = hex_center(q, r)
+        for i in range(6):
+            a = math.pi / 3.0 * i
+            mx = max(mx, math.hypot(cx + HEX_EDGE * math.cos(a), cy + HEX_EDGE * math.sin(a)))
+    return mx
+
+
+# initial circle hugs the outermost sectors; 10 shrinks by t=200s reach 80 AU
+CIRCLE_RADIUS_0 = round(_map_radius(), 1)
+CIRCLE_SHRINK_AMOUNT = (CIRCLE_RADIUS_0 - CIRCLE_MIN_RADIUS) / 10.0
 
 
 def map_bounds() -> Dict[str, float]:
@@ -120,7 +141,7 @@ def generate_belts(rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
                 ang = rng.uniform(0.0, 2.0 * math.pi)
                 rad = rng.uniform(0.0, max_rad)
                 x, y = cx + math.cos(ang) * rad, cy + math.sin(ang) * rad
-                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1)})
+                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1), "hidden": False})
                 bid += 1
         else:
             count = rng.randint(4, 6)
@@ -132,13 +153,14 @@ def generate_belts(rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
                 if all(math.hypot(x - px, y - py) >= 90.0 for px, py in placed):
                     placed.append((x, y))
             for x, y in placed:
-                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1)})
+                belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1), "hidden": False})
                 bid += 1
     return belts
 
 
 def snap_to_belt(x: float, y: float, belts: Sequence[Dict[str, Any]]) -> Tuple[float, float]:
-    best = min(belts, key=lambda b: (b["x"] - x) ** 2 + (b["y"] - y) ** 2)
+    visible = [b for b in belts if not b.get("hidden")] or list(belts)
+    best = min(visible, key=lambda b: (b["x"] - x) ** 2 + (b["y"] - y) ** 2)
     return best["x"], best["y"]
 
 
@@ -189,6 +211,9 @@ class Game:
         self.ranking: List[Dict[str, Any]] = []
         self.events: List[Dict[str, Any]] = []
         self._death_counter = 0
+        self.circle_radius = CIRCLE_RADIUS_0
+        self.circle_next_radius = max(CIRCLE_MIN_RADIUS, CIRCLE_RADIUS_0 - CIRCLE_SHRINK_AMOUNT)
+        self.circle_next_shrink_at = CIRCLE_SHRINK_INTERVAL
         self._spawn(players, spawn_positions)
 
     def _spawn(self, players, spawn_positions) -> None:
@@ -285,6 +310,8 @@ class Game:
         for ship in self.ships.values():
             if ship.alive:
                 self._combat(ship, dt)
+        self._resolve_deaths()
+        self._apply_circle()
         self._resolve_deaths()
         self._check_end()
 
@@ -393,6 +420,20 @@ class Game:
                 self._death_counter += 1
                 ship.death_order = self._death_counter
 
+    def _apply_circle(self) -> None:
+        """Shrink the circle when due; kill ships and hide belts outside it."""
+        while self.elapsed >= self.circle_next_shrink_at:
+            self.circle_radius = self.circle_next_radius
+            self.circle_next_radius = max(CIRCLE_MIN_RADIUS, self.circle_next_radius - CIRCLE_SHRINK_AMOUNT)
+            self.circle_next_shrink_at += CIRCLE_SHRINK_INTERVAL
+        cx, cy = CIRCLE_CENTER
+        for belt in self.belts:
+            if not belt.get("hidden") and math.hypot(belt["x"] - cx, belt["y"] - cy) > self.circle_radius:
+                belt["hidden"] = True
+        for ship in self.ships.values():
+            if ship.alive and math.hypot(ship.x - cx, ship.y - cy) > self.circle_radius:
+                ship.hp = 0.0
+
     def _check_end(self) -> None:
         alive = [s for s in self.ships.values() if s.alive]
         if self.elapsed >= MATCH_SECONDS or len(alive) <= 1:
@@ -464,4 +505,13 @@ class Game:
             "time_left": round(max(0.0, MATCH_SECONDS - self.elapsed), 2),
             "ships": ships,
             "events": events,
+            "circle": {
+                "x": CIRCLE_CENTER[0],
+                "y": CIRCLE_CENTER[1],
+                "radius": round(self.circle_radius, 1),
+                "next_radius": round(self.circle_next_radius, 1),
+                "next_shrink_at": round(self.circle_next_shrink_at, 2),
+                "interval": CIRCLE_SHRINK_INTERVAL,
+            },
+            "hidden_belt_ids": [b["id"] for b in self.belts if b.get("hidden")],
         }

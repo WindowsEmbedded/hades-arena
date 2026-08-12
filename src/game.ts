@@ -55,6 +55,15 @@ interface ShotEvent {
   weapon: string;
 }
 
+interface CircleInfo {
+  x: number;
+  y: number;
+  radius: number;
+  next_radius: number;
+  next_shrink_at: number;
+  interval: number;
+}
+
 interface Snapshot {
   tick: number;
   t: number;
@@ -62,6 +71,8 @@ interface Snapshot {
   time_left: number;
   ships: ShipSnap[];
   events: ShotEvent[];
+  circle: CircleInfo;
+  hidden_belt_ids: number[];
 }
 
 export interface MapInfo {
@@ -142,6 +153,9 @@ export class GameScreen {
   private dragBelt: { x: number; y: number } | null = null;
   private selectMode: 'off' | 'picking' | 'confirming' = 'off';
   private pickedBelt: { x: number; y: number } | null = null;
+  private circle: CircleInfo | null = null;
+  private hiddenBelts = new Set<number>();
+  private serverT = 0;
 
   private raf = 0;
   private lastT = 0;
@@ -378,6 +392,7 @@ export class GameScreen {
     let best: { x: number; y: number } | null = null;
     let bestD = Infinity;
     for (const b of this.map.belts) {
+      if (this.hiddenBelts.has(b.id)) continue;
       const d = (b.x - wx) ** 2 + (b.y - wy) ** 2;
       if (d < bestD) {
         bestD = d;
@@ -444,6 +459,9 @@ export class GameScreen {
   updateState(snap: Snapshot): void {
     this.timeLeft = snap.time_left;
     this.remaining = snap.remaining;
+    this.serverT = snap.t;
+    if (snap.circle) this.circle = snap.circle;
+    this.hiddenBelts = new Set(snap.hidden_belt_ids || []);
     const snapById = new Map<string, ShipSnap>(snap.ships.map((s) => [s.id, s]));
     for (const s of snap.ships) {
       let rs = this.ships.get(s.id);
@@ -505,7 +523,13 @@ export class GameScreen {
     this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}${travelLine}`;
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
-    this.hudRight.textContent = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+    let countdown = '';
+    if (this.circle) {
+      const left = Math.max(0, this.circle.next_shrink_at - this.serverT);
+      const txt = left <= 5 ? left.toFixed(1) : String(Math.ceil(left));
+      countdown = `缩圈 ${txt}s`;
+    }
+    this.hudRight.innerHTML = `${countdown}<br><span style="opacity:.6;font-size:12px">${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span>`;
   }
 
   showGameOver(ranking: RankingRow[]): void {
@@ -558,12 +582,14 @@ export class GameScreen {
     ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
 
     this.drawMap();
+    this.drawCircle();
     this.drawBelts();
     this.drawRanges();
     this.drawWaypoints();
     this.drawPendingRoutes();
     this.drawBeams();
     this.drawShips();
+    this.drawShipWarnings();
   }
 
   private drawMap(): void {
@@ -585,9 +611,36 @@ export class GameScreen {
     }
   }
 
+  private drawCircle(): void {
+    if (!this.circle) return;
+    const ctx = this.ctx;
+    const cx = this.toScreenX(this.circle.x);
+    const cy = this.toScreenY(this.circle.y);
+    const r = this.circle.radius * this.transform.scale;
+    const rn = this.circle.next_radius * this.transform.scale;
+    // area removed by the next shrink: red flashing semi-transparent donut
+    const since = this.serverT - (this.circle.next_shrink_at - this.circle.interval);
+    const period = since < 10 ? 1.0 : 0.5;
+    const visible = (since % period) < period * 0.5;
+    if (visible && rn < r) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, Math.PI * 2);
+      ctx.arc(cx, cy, rn, 0, Math.PI * 2, true);
+      ctx.fillStyle = 'rgba(255,70,70,0.4)';
+      ctx.fill();
+    }
+    // current circle (blue)
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(59,130,246,0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+  }
+
   private drawBelts(): void {
     const ctx = this.ctx;
     for (const b of this.map.belts) {
+      if (this.hiddenBelts.has(b.id)) continue;
       const sx = this.toScreenX(b.x);
       const sy = this.toScreenY(b.y);
       const r = Math.max(3, 14 * this.transform.scale);
@@ -825,6 +878,21 @@ export class GameScreen {
       ctx.fillRect(bx, by, bw, bh);
       ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#e5484d';
       ctx.fillRect(bx, by, bw * ratio, bh);
+    }
+  }
+
+  private drawShipWarnings(): void {
+    if (!this.circle) return;
+    const ctx = this.ctx;
+    const blinkOn = (this.serverT % 1.0) < 0.5;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const dist = Math.hypot(rs.cx - this.circle.x, rs.cy - this.circle.y);
+      if (dist <= this.circle.next_radius) continue;
+      const x = this.toScreenX(rs.cx);
+      const y = this.toScreenY(rs.cy);
+      ctx.fillStyle = blinkOn ? 'rgba(229,72,77,0.35)' : 'rgba(229,72,77,0.08)';
+      ctx.fillRect(x - 26, y - 42, 52, 84);
     }
   }
 }
