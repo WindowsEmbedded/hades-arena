@@ -78,6 +78,8 @@ interface MissileSnap {
   dest_x: number;
   dest_y: number;
   weapon: string;
+  hp: number;
+  max_hp: number;
 }
 
 interface Explosion {
@@ -1065,7 +1067,7 @@ export class GameScreen {
       }
       if (sprite) {
         const heading = Math.atan2(ms.dest_y - ms.y, ms.dest_x - ms.x);
-        const dh = 22; // fixed pixel height, nose points up
+        const dh = 28; // at least half the battleship height (56px)
         const dw = dh * (sprite.width / sprite.height);
         ctx.save();
         ctx.translate(x, y);
@@ -1078,6 +1080,16 @@ export class GameScreen {
         ctx.fillStyle = own ? '#3b82f6' : '#e5484d';
         ctx.fill();
       }
+      // HP bar above the missile
+      const bw = 20;
+      const bh = 3;
+      const bx = x - bw / 2;
+      const by = y - 16;
+      const ratio = ms.max_hp > 0 ? Math.max(0, Math.min(1, ms.hp / ms.max_hp)) : 0;
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#e5484d';
+      ctx.fillRect(bx, by, bw * ratio, bh);
     }
   }
 

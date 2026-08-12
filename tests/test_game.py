@@ -389,6 +389,29 @@ class DamageMultTest(unittest.TestCase):
         self.assertAlmostEqual(g.ships["2"].hp, 10000.0 - 704.0 * 0.5 * 2.0, places=1)
 
 
+class MissileMultiTargetTest(unittest.TestCase):
+    def test_mass_battery_targets_missiles(self):
+        g = make_game(["mass_battery", "battery", "battery", "rocket_launcher"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (300.0, 0.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        g.ships["3"].fire_ticks = 10 ** 9
+        for _ in range(300):
+            g.update()
+        missile_shots = [e for e in g.events
+                         if e["kind"] == "shot" and isinstance(e.get("to"), str) and e["to"].startswith("m")]
+        self.assertTrue(missile_shots)
+
+    def test_missile_snapshot_has_hp(self):
+        g = make_game(["dart_launcher", "rocket_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
+        g.update()
+        snap = g.snapshot()
+        self.assertTrue(snap["missiles"])
+        ms = snap["missiles"][0]
+        self.assertIn("hp", ms)
+        self.assertIn("max_hp", ms)
+        self.assertGreater(ms["max_hp"], 0)
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles

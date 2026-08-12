@@ -241,6 +241,7 @@ class Missile:
     damage: float
     blast: float
     hp: float
+    max_hp: float = 1.0
     suppression_damage: float = 0.0
     suppression_blast: float = 0.0
 
@@ -462,12 +463,10 @@ class Game:
             tgt = self.ships.get(ship.target_id) if ship.target_id else None
             if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
                 if ship.weapon == "mass_battery":
-                    foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
+                    targets = self._multi_targets(ship, w)
                     dmg = w["dps"] * w["interval"] * ship.damage_mult
-                    for f in foes:
-                        self._apply_damage(f, dmg)
-                        self.events.append({"kind": "shot", "from": ship.id,
-                                            "to": f.id, "weapon": ship.weapon})
+                    for _tid, obj in targets:
+                        self._apply_target_damage(ship, obj, dmg)
                 elif ship.weapon == "barrage":
                     # single target; bonus damage per extra enemy in range (capped)
                     foes = self._enemies_in_range(ship, w)
@@ -478,23 +477,19 @@ class Game:
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
                 elif ship.weapon == "dual_laser":
-                    # two beams; ramps persist as long as 2+ enemies stay in range
-                    foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
-                    if len(foes) >= 2:
-                        for i, f in enumerate(foes[:2]):
+                    # two beams; ramps persist as long as 2+ targets stay in range
+                    targets = self._multi_targets(ship, w)
+                    if len(targets) >= 2:
+                        for i, (_tid, obj) in enumerate(targets[:2]):
                             ramp = ship.dual_ramps[i]
                             dmg = self._ramp_dps(ramp, w["ramp"]) * w["interval"] * ship.damage_mult
                             ship.dual_ramps[i] = ramp + w["interval"]
-                            self._apply_damage(f, dmg)
-                            self.events.append({"kind": "shot", "from": ship.id,
-                                                "to": f.id, "weapon": ship.weapon})
+                            self._apply_target_damage(ship, obj, dmg)
                     else:
                         ship.dual_ramps = [0.0, 0.0]
-                        for f in foes:
+                        for _tid, obj in targets:
                             dmg = w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base stage
-                            self._apply_damage(f, dmg)
-                            self.events.append({"kind": "shot", "from": ship.id,
-                                                "to": f.id, "weapon": ship.weapon})
+                            self._apply_target_damage(ship, obj, dmg)
                 else:
                     if ship.weapon == "laser":
                         dps = self._laser_dps(ship)
@@ -561,6 +556,32 @@ class Game:
         ship = self.ships.get(ms.from_id)
         return ship.player_id if ship else None
 
+    def _multi_targets(self, ship: Ship, w: Dict[str, Any]) -> List[Tuple[str, Any]]:
+        """Enemy ships and hostile missiles in range, nearest first."""
+        foes = self._enemies_in_range(ship, w)
+        missiles = [
+            ms for ms in self.missiles
+            if self._missile_owner(ms) != ship.player_id
+            and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
+        ]
+        items: List[Tuple[str, Any]] = [(f.id, f) for f in foes] + [(f"m{ms.id}", ms) for ms in missiles]
+        items.sort(key=lambda it: _dist(ship.x, ship.y, it[1].x, it[1].y))
+        return items[: w["max_targets"]]
+
+    def _apply_target_damage(self, ship: Ship, target: Any, dmg: float) -> None:
+        if isinstance(target, Missile):
+            target.hp -= dmg
+            self.events.append({"kind": "shot", "from": ship.id, "to": f"m{target.id}",
+                                "weapon": ship.weapon, "to_x": target.x, "to_y": target.y})
+            if target.hp <= 0:
+                if target in self.missiles:
+                    self.missiles.remove(target)
+                self._destroy_missile(target, ship)
+        else:
+            self._apply_damage(target, dmg)
+            self.events.append({"kind": "shot", "from": ship.id,
+                                "to": target.id, "weapon": ship.weapon})
+
     def _launch_missile(self, ship: Ship, tgt: Ship, w: Dict[str, Any]) -> None:
         ms = w["missile"]
         self._missile_id += 1
@@ -571,6 +592,7 @@ class Game:
             dest_x=tgt.x, dest_y=tgt.y,
             weapon=ship.weapon,
             speed=ms["speed"], damage=ms["damage"], blast=ms["blast"], hp=ms["hp"],
+            max_hp=ms["hp"],
             suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
             suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
         ))
@@ -722,7 +744,8 @@ class Game:
                 {"id": ms.id, "from": ms.from_id,
                  "x": round(ms.x, 1), "y": round(ms.y, 1),
                  "dest_x": round(ms.dest_x, 1), "dest_y": round(ms.dest_y, 1),
-                 "weapon": ms.weapon}
+                 "weapon": ms.weapon,
+                 "hp": round(ms.hp, 1), "max_hp": ms.max_hp}
                 for ms in self.missiles
             ],
             "circle": {
