@@ -1,0 +1,189 @@
+import math
+import os
+import sys
+import unittest
+from types import SimpleNamespace
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "server"))
+
+import game  # noqa: E402
+
+
+def make_game(weapons, positions=None, names=None):
+    players = [
+        SimpleNamespace(
+            id=i + 1,
+            name=(names[i] if names else f"P{i + 1}"),
+            weapon=weapons[i],
+        )
+        for i in range(len(weapons))
+    ]
+    return game.Game(players, spawn_positions=positions)
+
+
+class HexMapTest(unittest.TestCase):
+    def test_37_sectors_center_plus_3_rings(self):
+        centers = game.sector_centers()
+        self.assertEqual(len(centers), 37)
+        by_ring = {}
+        for _q, _r, k in centers:
+            by_ring[k] = by_ring.get(k, 0) + 1
+        self.assertEqual(by_ring, {0: 1, 1: 6, 2: 12, 3: 18})
+
+    def test_adjacent_sector_distance(self):
+        x0, y0 = game.hex_center(0, 0)
+        x1, y1 = game.hex_center(1, 0)
+        self.assertAlmostEqual(x0, 0.0)
+        self.assertAlmostEqual(y0, 0.0)
+        self.assertAlmostEqual(math.hypot(x1 - x0, y1 - y0), math.sqrt(3) * game.HEX_EDGE)
+
+
+class MovementTest(unittest.TestCase):
+    def test_ship_reaches_waypoint_and_stops(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)])
+        ship = g.ships["1"]
+        ship.waypoints = [(600.0, 0.0)]
+        for _ in range(400):
+            g.update()
+            if not ship.waypoints:
+                break
+        self.assertFalse(ship.waypoints)
+        for _ in range(30):  # let the ship brake to a stop
+            g.update()
+        self.assertAlmostEqual(ship.x, 600.0, delta=15.0)
+        self.assertAlmostEqual(ship.y, 0.0, delta=15.0)
+        self.assertLess(ship.speed, 10.0)
+
+    def test_ship_rest_heading_is_45_degrees(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (900.0, 1400.0)])
+        ship = g.ships["1"]
+        ship.waypoints = [(300.0, 0.0)]
+        for _ in range(400):
+            g.update()
+            if not ship.waypoints and ship.speed <= 0.0:
+                break
+        self.assertFalse(ship.waypoints)
+        self.assertAlmostEqual(ship.heading, math.pi / 4.0, places=3)
+
+    def test_waypoint_queue_visited_in_order(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (9000.0, 8000.0)])
+        ship = g.ships["1"]
+        ship.waypoints = [(500.0, 0.0), (500.0, 500.0)]
+        first_done = False
+        for _ in range(800):
+            g.update()
+            if len(ship.waypoints) == 1 and not first_done:
+                first_done = True
+                self.assertAlmostEqual(ship.x, 500.0, delta=8.0)
+            if not ship.waypoints:
+                break
+        self.assertFalse(ship.waypoints)
+        self.assertAlmostEqual(ship.x, 500.0, delta=8.0)
+        self.assertAlmostEqual(ship.y, 500.0, delta=8.0)
+
+
+class CombatTest(unittest.TestCase):
+    def test_battery_damage_interval_and_value(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, b = g.ships["1"], g.ships["2"]
+        for _ in range(10):  # 0.5s at 20Hz
+            g.update()
+        # both ships fire at each other once
+        self.assertAlmostEqual(a.hp, game.SHIP_HP - 704 * 0.5, places=1)
+        self.assertAlmostEqual(b.hp, game.SHIP_HP - 704 * 0.5, places=1)
+
+    def test_battery_two_second_target_switch_delay(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (120.0, 0.0)])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        for _ in range(12):  # a fires at b once
+            g.update()
+        self.assertLess(b.hp, game.SHIP_HP)
+        c_hp_before = c.hp
+        b.hp = -1.0
+        for _ in range(40):  # 2s switch window, no shots at c
+            g.update()
+        self.assertEqual(c.hp, c_hp_before)
+        for _ in range(12):  # after switch, c takes damage
+            g.update()
+        self.assertLess(c.hp, c_hp_before)
+
+    def test_mass_battery_fires_at_up_to_three_targets(self):
+        g = make_game(
+            ["mass_battery", "battery", "battery", "battery", "battery"],
+            positions=[(0.0, 0.0), (100.0, 0.0), (0.0, 100.0), (-100.0, 0.0), (0.0, -100.0)],
+        )
+        a = g.ships["1"]
+        foes = [g.ships[str(i)] for i in range(2, 6)]
+        for _ in range(10):
+            g.update()
+        damaged = [s for s in foes if s.hp < game.SHIP_HP]
+        self.assertEqual(len(damaged), 3)
+        for s in damaged:
+            self.assertAlmostEqual(s.hp, game.SHIP_HP - 564 * 0.5, places=1)
+
+    def test_laser_ramp_stages(self):
+        g = make_game(["laser", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, b = g.ships["1"], g.ships["2"]
+        for _ in range(60):  # 3s: stage 0 at 158 dps
+            g.update()
+        self.assertAlmostEqual(game.SHIP_HP - b.hp, 158 * 3.0, delta=1.0)
+        for _ in range(60):  # 3s..6s: stage 1 at 356 dps
+            g.update()
+        self.assertAlmostEqual(game.SHIP_HP - b.hp, 158 * 3.0 + 356 * 3.0, delta=1.0)
+        for _ in range(4):  # 0.2s into stage 2 at 2000 dps
+            g.update()
+        self.assertAlmostEqual(game.SHIP_HP - b.hp, 158 * 3.0 + 356 * 3.0 + 2000 * 0.2, delta=1.0)
+
+    def test_laser_ramp_resets_on_target_loss(self):
+        g = make_game(["laser", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, b = g.ships["1"], g.ships["2"]
+        for _ in range(120):  # reach max ramp
+            g.update()
+        b.x = 1000.0  # out of range
+        for _ in range(2):
+            g.update()
+        self.assertEqual(a.laser_ramp, 0.0)
+        b.x = 100.0
+        hp_before = b.hp
+        for _ in range(4):  # 0.2s: one shot at stage 0
+            g.update()
+        self.assertAlmostEqual(hp_before - b.hp, 158 * 0.2, places=1)
+
+    def test_no_regen_in_blue_star(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, b = g.ships["1"], g.ships["2"]
+        for _ in range(10):
+            g.update()
+        hp_after_damage = b.hp
+        self.assertLess(hp_after_damage, game.SHIP_HP)
+        a.x = 1000.0  # move attacker away, no further damage
+        a.target_id = None
+        for _ in range(200):
+            g.update()
+        self.assertEqual(b.hp, hp_after_damage)
+
+
+class WinConditionTest(unittest.TestCase):
+    def test_last_ship_standing_wins(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        b = g.ships["2"]
+        b.hp = -1.0
+        for _ in range(2):
+            g.update()
+        self.assertTrue(g.over)
+        self.assertEqual(g.ranking[0]["id"], "1")
+        self.assertTrue(g.ranking[0]["alive"])
+
+    def test_timer_ranking_alive_players_share_first(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (5000.0, 5000.0)])
+        g.elapsed = game.MATCH_SECONDS - 0.01
+        g.update()
+        self.assertTrue(g.over)
+        self.assertEqual(len(g.ranking), 2)
+        self.assertEqual([r["rank"] for r in g.ranking], [1, 1])
+        self.assertTrue(all(r["alive"] for r in g.ranking))
+
+
+if __name__ == "__main__":
+    unittest.main()

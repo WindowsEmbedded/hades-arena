@@ -1,0 +1,602 @@
+import { SHIP, WEAPONS, WeaponKey } from './constants.js';
+
+function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(img, 0, 0);
+  const data = ctx.getImageData(0, 0, c.width, c.height);
+  const tr = parseInt(color.slice(1, 3), 16);
+  const tg = parseInt(color.slice(3, 5), 16);
+  const tb = parseInt(color.slice(5, 7), 16);
+  const d = data.data;
+  for (let i = 0; i < d.length; i += 4) {
+    const a = d[i + 3];
+    if (a === 0) continue;
+    // luminance 0..1: dark pixels stay dark, white pixels become the tint color
+    const k = (0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]) / 255;
+    d[i] = Math.round(tr * k);
+    d[i + 1] = Math.round(tg * k);
+    d[i + 2] = Math.round(tb * k);
+  }
+  ctx.putImageData(data, 0, 0);
+  return c;
+}
+
+// small constant correction for the sprite nose direction (degrees), tunable
+const SPRITE_TILT_RAD = 0;
+
+// fixed on-screen sprite size regardless of zoom (image is 128x256)
+const SPRITE_W_PX = 28;
+const SPRITE_H_PX = 56;
+
+interface ShipSnap {
+  id: string;
+  player_id: number;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  heading: number;
+  hp: number;
+  max_hp: number;
+  weapon: string;
+  alive: boolean;
+  target_id: string | null;
+  waypoints: Array<[number, number]>;
+}
+
+interface ShotEvent {
+  kind: string;
+  from: string;
+  to: string;
+  weapon: string;
+}
+
+interface Snapshot {
+  tick: number;
+  t: number;
+  remaining: number;
+  time_left: number;
+  ships: ShipSnap[];
+  events: ShotEvent[];
+}
+
+export interface MapInfo {
+  edge: number;
+  rings: number;
+  sectors: Array<{ q: number; r: number; x: number; y: number }>;
+  min_x: number;
+  max_x: number;
+  min_y: number;
+  max_y: number;
+}
+
+interface PlayerInfo {
+  id: number;
+  name: string;
+  weapon: string;
+  color: string;
+}
+
+interface RenderShip {
+  id: string;
+  color: string;
+  weapon: string;
+  name: string;
+  cx: number;
+  cy: number;
+  tx: number;
+  ty: number;
+  heading: number;
+  targetHeading: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  waypoints: Array<[number, number]>;
+}
+
+interface Beam {
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  color: string;
+  t0: number;
+  dur: number;
+  weapon: string;
+}
+
+interface RankingRow {
+  rank: number;
+  name: string;
+  weapon: string;
+  alive: boolean;
+}
+
+export class GameScreen {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private map: MapInfo;
+  private myShipId: string;
+  private send: (o: unknown) => void;
+  private totalPlayers: number;
+  private timeLeft = 0;
+  private remaining = 0;
+
+  private ships = new Map<string, RenderShip>();
+  private beams: Beam[] = [];
+
+  private transform = { scale: 1, ox: 0, oy: 0 };
+  private fitScale = 1;
+  private camTargetScale = 1;
+  private camAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
+  private dragging = false;
+  private panning = false;
+  private panStart: { x: number; y: number; ox: number; oy: number } | null = null;
+  private dragQueue: Array<[number, number]> = [];
+  private cursorWorld: [number, number] | null = null;
+
+  private raf = 0;
+  private lastT = 0;
+  private running = false;
+  private overlayEl: HTMLDivElement;
+  private rankingEl: HTMLDivElement;
+  private hudLeft: HTMLDivElement;
+  private hudRight: HTMLDivElement;
+  private spriteBlue: HTMLCanvasElement | null = null;
+  private spriteRed: HTMLCanvasElement | null = null;
+
+  constructor(doc: Document, opts: {
+    map: MapInfo;
+    myShipId: string;
+    players: PlayerInfo[];
+    matchDuration: number;
+    send: (o: unknown) => void;
+  }) {
+    this.canvas = doc.getElementById('cv') as HTMLCanvasElement;
+    this.ctx = this.canvas.getContext('2d')!;
+    this.map = opts.map;
+    this.myShipId = opts.myShipId;
+    this.send = opts.send;
+    this.totalPlayers = opts.players.length;
+    this.timeLeft = opts.matchDuration;
+    this.remaining = opts.players.length;
+    this.overlayEl = doc.getElementById('overlay') as HTMLDivElement;
+    this.rankingEl = doc.getElementById('ranking') as HTMLDivElement;
+    this.hudLeft = doc.getElementById('hudLeft') as HTMLDivElement;
+    this.hudRight = doc.getElementById('hudRight') as HTMLDivElement;
+
+    window.addEventListener('resize', this.resize);
+    this.bindInput();
+    this.resize();
+
+    const img = new Image();
+    img.src = 'img/Battleship_lv7.png';
+    img.onload = () => {
+      this.spriteBlue = tintImage(img, '#3b82f6');
+      this.spriteRed = tintImage(img, '#e5484d');
+    };
+  }
+
+  // ---------- lifecycle ----------
+
+  start(): void {
+    this.running = true;
+    this.lastT = performance.now();
+    this.raf = requestAnimationFrame(this.frame);
+  }
+
+  show(): void {
+    document.getElementById('game')!.style.display = 'block';
+  }
+
+  stop(): void {
+    this.running = false;
+    cancelAnimationFrame(this.raf);
+  }
+
+  hide(): void {
+    this.stop();
+    document.getElementById('game')!.style.display = 'none';
+  }
+
+  // ---------- sizing / transform ----------
+
+  private resize = (): void => {
+    const dpr = window.devicePixelRatio || 1;
+    this.canvas.width = Math.floor(window.innerWidth * dpr);
+    this.canvas.height = Math.floor(window.innerHeight * dpr);
+    const w = this.map.max_x - this.map.min_x;
+    const h = this.map.max_y - this.map.min_y;
+    const scale = Math.min(window.innerWidth / w, window.innerHeight / h) * 0.94;
+    this.fitScale = scale;
+    this.camAnchor = null;
+    this.camTargetScale = scale;
+    this.transform.scale = scale;
+    this.transform.ox = (window.innerWidth - w * scale) / 2;
+    this.transform.oy = (window.innerHeight - h * scale) / 2;
+  };
+
+  private toScreenX(x: number): number {
+    return (x - this.map.min_x) * this.transform.scale + this.transform.ox;
+  }
+
+  private toScreenY(y: number): number {
+    // world y is up; screen y is down, so flip
+    return (this.map.max_y - y) * this.transform.scale + this.transform.oy;
+  }
+
+  private screenToWorld(sx: number, sy: number): [number, number] {
+    return [
+      (sx - this.transform.ox) / this.transform.scale + this.map.min_x,
+      this.map.max_y - (sy - this.transform.oy) / this.transform.scale,
+    ];
+  }
+
+  private toWorld(clientX: number, clientY: number): [number, number] {
+    const rect = this.canvas.getBoundingClientRect();
+    return this.screenToWorld(clientX - rect.left, clientY - rect.top);
+  }
+
+  // ---------- input ----------
+
+  private applyZoom(factor: number, sx: number, sy: number): void {
+    const minS = this.fitScale * 0.4;
+    const maxS = this.fitScale * 24;
+    const ns = Math.max(minS, Math.min(maxS, this.transform.scale * factor));
+    const [wx, wy] = this.screenToWorld(sx, sy);
+    this.camTargetScale = ns;
+    this.camAnchor = { sx, sy, wx, wy };
+  }
+
+  private smoothCamera(dt: number): void {
+    if (!this.camAnchor) return;
+    const cur = this.transform.scale;
+    const target = this.camTargetScale;
+    if (Math.abs(cur - target) < 1e-6) {
+      this.transform.scale = target;
+      this.camAnchor = null;
+      return;
+    }
+    const k = 1 - Math.exp(-dt * 14);
+    this.transform.scale = cur + (target - cur) * k;
+    const { sx, sy, wx, wy } = this.camAnchor;
+    this.transform.ox = sx - (wx - this.map.min_x) * this.transform.scale;
+    this.transform.oy = sy - (this.map.max_y - wy) * this.transform.scale; // flipped screen y
+  }
+
+  private bindInput(): void {
+    this.canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      let dy = e.deltaY;
+      if (e.deltaMode === 1) dy *= 33; // lines -> pixels
+      const factor = Math.max(0.7, Math.min(1.4, Math.exp(-dy * 0.0012)));
+      const rect = this.canvas.getBoundingClientRect();
+      this.applyZoom(factor, e.clientX - rect.left, e.clientY - rect.top);
+    }, { passive: false });
+
+    this.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        this.camAnchor = null;
+        this.panning = true;
+        this.panStart = { x: e.clientX, y: e.clientY, ox: this.transform.ox, oy: this.transform.oy };
+        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+        return;
+      }
+      if (e.button !== 0) return;
+      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
+      const me = this.ships.get(this.myShipId);
+      if (!me || !me.alive) return;
+      const d = Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale);
+      if (d <= SPRITE_W_PX / 2 + 8) {
+        this.dragging = true;
+        this.dragQueue = me.waypoints.map((p) => [p[0], p[1]]);
+        try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
+      }
+    });
+    this.canvas.addEventListener('pointermove', (e) => {
+      if (this.panning && this.panStart) {
+        this.transform.ox = this.panStart.ox + (e.clientX - this.panStart.x);
+        this.transform.oy = this.panStart.oy + (e.clientY - this.panStart.y);
+        return;
+      }
+      if (!this.dragging) return;
+      this.cursorWorld = this.toWorld(e.clientX, e.clientY);
+    });
+    const endDrag = (e: PointerEvent): void => {
+      if (this.panning) {
+        this.panning = false;
+        this.panStart = null;
+        return;
+      }
+      if (!this.dragging) return;
+      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
+      const point: [number, number] = [wx, wy];
+      if (this.cursorWorld) {
+        this.dragQueue.push(point);
+      }
+      this.dragging = false;
+      this.cursorWorld = null;
+      this.sendCmd(this.dragQueue);
+      this.dragQueue = [];
+    };
+    this.canvas.addEventListener('pointerup', endDrag);
+    this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('dblclick', (e) => {
+      const [wx, wy] = this.toWorld(e.clientX, e.clientY);
+      const me = this.ships.get(this.myShipId);
+      if (me && me.alive && Math.hypot((wx - me.cx) * this.transform.scale, (wy - me.cy) * this.transform.scale) <= SPRITE_W_PX / 2 + 8) {
+        this.sendCmd([]);
+        return;
+      }
+      this.resize(); // reset view to fit whole map
+    });
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  private sendCmd(waypoints: Array<[number, number]>): void {
+    this.send({ type: 'cmd', ship_id: this.myShipId, waypoints });
+  }
+
+  // ---------- state ----------
+
+  updateState(snap: Snapshot): void {
+    this.timeLeft = snap.time_left;
+    this.remaining = snap.remaining;
+    const snapById = new Map<string, ShipSnap>(snap.ships.map((s) => [s.id, s]));
+    for (const s of snap.ships) {
+      let rs = this.ships.get(s.id);
+      if (!rs) {
+        rs = {
+          id: s.id, color: s.color, weapon: s.weapon, name: s.name,
+          cx: s.x, cy: s.y, tx: s.x, ty: s.y,
+          heading: s.heading, targetHeading: s.heading,
+          hp: s.hp, maxHp: s.max_hp, alive: s.alive, waypoints: [],
+        };
+        this.ships.set(s.id, rs);
+      }
+      rs.tx = s.x;
+      rs.ty = s.y;
+      rs.targetHeading = s.heading;
+      rs.hp = s.hp;
+      rs.maxHp = s.max_hp;
+      rs.alive = s.alive;
+      rs.waypoints = s.waypoints;
+    }
+    for (const id of [...this.ships.keys()]) {
+      if (!snapById.has(id)) this.ships.delete(id);
+    }
+
+    const now = performance.now();
+    for (const ev of snap.events) {
+      if (ev.kind !== 'shot') continue;
+      const a = this.ships.get(ev.from);
+      const b = this.ships.get(ev.to);
+      if (!a || !b) continue;
+      const dur = ev.weapon === 'laser' ? 0.35 : 0.25;
+      this.beams.push({
+        x1: a.cx, y1: a.cy, x2: b.cx, y2: b.cy,
+        color: ev.from === this.myShipId ? '#3b82f6' : '#e5484d',
+        t0: now, dur, weapon: ev.weapon,
+      });
+    }
+    if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
+    this.updateHud();
+  }
+
+  private updateHud(): void {
+    const me = this.ships.get(this.myShipId);
+    const hpLine = me && me.alive
+      ? `生命 ${Math.ceil(me.hp)} / ${me.maxHp}`
+      : '已被摧毁';
+    const weapon = me && me.alive ? WEAPONS[me.weapon as WeaponKey] : null;
+    const weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
+    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}`;
+    const mm = Math.floor(this.timeLeft / 60);
+    const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
+    this.hudRight.textContent = `${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+  }
+
+  showGameOver(ranking: RankingRow[]): void {
+    this.rankingEl.replaceChildren();
+    for (const row of ranking) {
+      const div = document.createElement('div');
+      div.className = 'rrow';
+      const rankSpan = document.createElement('span');
+      rankSpan.className = 'rank';
+      rankSpan.textContent = `${row.rank} 名`;
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = row.name;
+      const stSpan = document.createElement('span');
+      stSpan.className = 'st';
+      stSpan.textContent = row.alive ? '存活' : '被摧毁';
+      div.appendChild(rankSpan);
+      div.appendChild(nameSpan);
+      div.appendChild(stSpan);
+      this.rankingEl.appendChild(div);
+    }
+    this.overlayEl.hidden = false;
+    document.getElementById('backBtn')!.addEventListener('click', () => location.reload());
+  }
+
+  // ---------- render loop ----------
+
+  private frame = (tms: number): void => {
+    const dt = Math.min(0.05, (tms - this.lastT) / 1000 || 0.016);
+    this.lastT = tms;
+    this.smoothCamera(dt);
+    this.smooth(dt);
+    this.render();
+    this.raf = requestAnimationFrame(this.frame);
+  };
+
+  private smooth(dt: number): void {
+    const f = 1 - Math.exp(-dt * 10);
+    for (const rs of this.ships.values()) {
+      rs.cx += (rs.tx - rs.cx) * f;
+      rs.cy += (rs.ty - rs.cy) * f;
+      rs.heading = rs.targetHeading;
+    }
+  }
+
+  private render(): void {
+    const dpr = window.devicePixelRatio || 1;
+    const ctx = this.ctx;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0b1020';
+    ctx.fillRect(0, 0, window.innerWidth, window.innerHeight);
+
+    this.drawMap();
+    this.drawRanges();
+    this.drawWaypoints();
+    this.drawBeams();
+    this.drawShips();
+  }
+
+  private drawMap(): void {
+    const ctx = this.ctx;
+    ctx.lineWidth = 1;
+    for (const sec of this.map.sectors) {
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 180) * (0 + i * 60);
+        const x = this.toScreenX(sec.x + this.map.edge * Math.cos(a));
+        const y = this.toScreenY(sec.y + this.map.edge * Math.sin(a));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      const isCenter = sec.q === 0 && sec.r === 0;
+      ctx.strokeStyle = isCenter ? '#33466e' : '#1d2a45';
+      ctx.stroke();
+    }
+  }
+
+  private drawRanges(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const w = WEAPONS[rs.weapon as WeaponKey];
+      const own = rs.id === this.myShipId;
+      const sx = this.toScreenX(rs.cx);
+      const sy = this.toScreenY(rs.cy);
+      const r = w.range * this.transform.scale;
+      ctx.beginPath();
+      ctx.arc(sx, sy, r, 0, Math.PI * 2);
+      ctx.fillStyle = own ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)';
+      ctx.fill();
+      ctx.strokeStyle = own ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.22)';
+      ctx.setLineDash([6, 6]);
+      ctx.lineWidth = own ? 1.5 : 1;
+      ctx.stroke();
+      ctx.setLineDash([]);
+      if (own) {
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillText(`射程 ${w.range} AU`, sx, sy - r - 8);
+      }
+    }
+  }
+
+  private drawWaypoints(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const own = rs.id === this.myShipId;
+      const points: Array<[number, number]> = [[rs.cx, rs.cy]];
+      const queue = own && this.dragging ? this.dragQueue : rs.waypoints;
+      for (const p of queue) points.push([p[0], p[1]]);
+      if (own && this.dragging && this.cursorWorld) points.push([this.cursorWorld[0], this.cursorWorld[1]]);
+      if (points.length < 2) continue;
+      ctx.beginPath();
+      ctx.setLineDash([8, 8]);
+      ctx.strokeStyle = own ? 'rgba(59,130,246,0.85)' : 'rgba(229,72,77,0.6)';
+      ctx.lineWidth = own ? 1.5 : 1.2;
+      ctx.moveTo(this.toScreenX(points[0][0]), this.toScreenY(points[0][1]));
+      for (let i = 1; i < points.length; i++) {
+        ctx.lineTo(this.toScreenX(points[i][0]), this.toScreenY(points[i][1]));
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      for (let i = 1; i < points.length; i++) {
+        ctx.beginPath();
+        ctx.arc(this.toScreenX(points[i][0]), this.toScreenY(points[i][1]), 3, 0, Math.PI * 2);
+        ctx.fillStyle = own ? '#3b82f6' : 'rgba(229,72,77,0.8)';
+        ctx.fill();
+      }
+    }
+  }
+
+  private drawBeams(): void {
+    const now = performance.now();
+    const ctx = this.ctx;
+    this.beams = this.beams.filter((b) => now - b.t0 < b.dur * 1000);
+    for (const b of this.beams) {
+      const alpha = 1 - (now - b.t0) / (b.dur * 1000);
+      ctx.beginPath();
+      ctx.moveTo(this.toScreenX(b.x1), this.toScreenY(b.y1));
+      ctx.lineTo(this.toScreenX(b.x2), this.toScreenY(b.y2));
+      ctx.strokeStyle = b.color;
+      ctx.globalAlpha = alpha * 0.85;
+      ctx.lineWidth = b.weapon === 'laser' ? 2.5 : 1.5;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+  }
+
+  private drawShips(): void {
+    const ctx = this.ctx;
+    const scale = this.transform.scale;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const x = this.toScreenX(rs.cx);
+      const y = this.toScreenY(rs.cy);
+      const own = rs.id === this.myShipId;
+      const sprite = own ? this.spriteBlue : this.spriteRed;
+      let topOffset: number;
+
+      if (sprite) {
+        const dw = SPRITE_W_PX;
+        const dh = SPRITE_H_PX;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(Math.PI / 2 - rs.heading + SPRITE_TILT_RAD); // sprite nose points up
+        ctx.drawImage(sprite, -dw / 2, -dh / 2, dw, dh);
+        ctx.restore();
+        if (own) {
+          ctx.beginPath();
+          ctx.ellipse(x, y, dw / 2, dh / 2, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+        topOffset = dh / 2;
+      } else {
+        const r = 14;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = rs.color;
+        ctx.fill();
+        ctx.strokeStyle = own ? '#ffffff' : 'rgba(0,0,0,0.55)';
+        ctx.lineWidth = own ? 2 : 1;
+        ctx.stroke();
+        topOffset = r;
+      }
+
+      // HP bar (fixed pixel size)
+      const bw = 40;
+      const bh = 4;
+      const bx = x - bw / 2;
+      const by = y - topOffset - 12;
+      const ratio = Math.max(0, Math.min(1, rs.hp / rs.maxHp));
+      ctx.fillStyle = 'rgba(0,0,0,0.6)';
+      ctx.fillRect(bx, by, bw, bh);
+      ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#e5484d';
+      ctx.fillRect(bx, by, bw * ratio, bh);
+    }
+  }
+}

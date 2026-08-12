@@ -1,0 +1,55 @@
+// Values from userxinos.github.io/HadesSpace wiki data (Blue Star / BS numbers).
+export const SHIP = {
+  hp: 10000,          // battleship lv7
+  speed: 200,         // AU/s
+  accelPerTick: 40,   // SpeedIncrPerTick
+  accel: 800,         // AU/s^2 (40 per 0.05s tick)
+  radius: 50,         // AU
+};
+
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser';
+
+export const WEAPONS: Record<WeaponKey, {
+  label: string;
+  dps?: number;
+  range: number;
+  interval: number;
+  maxTargets: number;
+  switchSeconds?: number;
+  ramp?: Array<[number, number]>;
+}> = {
+  battery: {
+    label: '火炮',
+    dps: 704,
+    range: 120,
+    interval: 0.5,
+    maxTargets: 1,
+    switchSeconds: 2,
+  },
+  mass_battery: {
+    label: '大型火炮',
+    dps: 564,
+    range: 120,
+    interval: 0.5,
+    maxTargets: 3,
+  },
+  laser: {
+    label: '激光',
+    range: 120,
+    interval: 0.2,
+    maxTargets: 1,
+    ramp: [[0, 158], [3, 356], [6, 2000]],
+  },
+};
+
+export const WEAPON_KEYS = Object.keys(WEAPONS) as WeaponKey[];
+
+export const COLORS = [
+  '#e5484d', '#3e9b4f', '#3b82f6', '#f5a524',
+  '#a855f7', '#14b8a6', '#f97316', '#ec4899',
+];
+
+export const MATCH_SECONDS = 220;
+export const HEX_EDGE = 180;  // sector diameter 360 AU = 3 × weapon range 120
+export const HEX_RINGS = 3;
+export const DEFAULT_SERVER = 'ws://localhost:8765';

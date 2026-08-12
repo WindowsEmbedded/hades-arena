@@ -1,0 +1,335 @@
+"""Authoritative game simulation for the Hades Star-style MVP.
+
+Values come from the userxinos.github.io/HadesSpace wiki data
+(Blue Star / BS numbers): battleship lv7 + lv15 weapon modules.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+TICK_RATE = 20
+TICK_DT = 1.0 / TICK_RATE
+
+# --- Blue Star combat values ---
+MAX_SPEED = 200.0          # AU/s (battleship lv7, Blue Star)
+ACCEL_PER_TICK = 40.0      # SpeedIncrPerTick
+ACCEL = ACCEL_PER_TICK / TICK_DT   # AU/s^2
+SHIP_HP = 10000.0          # battleship lv7 HP
+SHIP_RADIUS = 50.0         # AU (rendering / hit visuals only)
+ARRIVE_EPS = 2.0           # AU
+MATCH_SECONDS = 220.0      # Blue Star Lifetime
+
+HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
+HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
+
+WEAPONS: Dict[str, Dict[str, Any]] = {
+    "battery": {
+        "label": "火炮",
+        "dps": 704.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 40,
+    },
+    "mass_battery": {
+        "label": "大型火炮",
+        "dps": 564.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 3, "switch_ticks": 0,
+    },
+    "laser": {
+        "label": "激光",
+        "dps": None, "range": 120.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 1, "switch_ticks": 0,
+        "ramp": ((0.0, 158.0), (3.0, 356.0), (6.0, 2000.0)),
+    },
+}
+
+PLAYER_COLORS = [
+    "#e5484d", "#3e9b4f", "#3b82f6", "#f5a524",
+    "#a855f7", "#14b8a6", "#f97316", "#ec4899",
+]
+
+
+def hex_center(q: int, r: int) -> Tuple[float, float]:
+    """Axial hex coordinate to world position (AU), flat-top layout."""
+    x = 1.5 * HEX_EDGE * q
+    y = math.sqrt(3.0) * HEX_EDGE * (r + q / 2.0)
+    return x, y
+
+
+def sector_centers() -> List[Tuple[int, int, int]]:
+    """All sector axial coords for center + HEX_RINGS rings."""
+    out: List[Tuple[int, int, int]] = []
+    for k in range(HEX_RINGS + 1):
+        for q in range(-k, k + 1):
+            for r in range(-k, k + 1):
+                s = -q - r
+                if max(abs(q), abs(r), abs(s)) == k:
+                    out.append((q, r, k))
+    return out
+
+
+def map_bounds() -> Dict[str, float]:
+    xs: List[float] = []
+    ys: List[float] = []
+    half_w = HEX_EDGE
+    half_h = math.sqrt(3.0) / 2.0 * HEX_EDGE
+    for q, r, _k in sector_centers():
+        cx, cy = hex_center(q, r)
+        xs.extend((cx - half_w, cx + half_w))
+        ys.extend((cy - half_h, cy + half_h))
+    return {
+        "min_x": min(xs), "max_x": max(xs),
+        "min_y": min(ys), "max_y": max(ys),
+    }
+
+
+def map_info() -> Dict[str, Any]:
+    sectors = [
+        {"q": q, "r": r, "x": round(cx, 1), "y": round(cy, 1)}
+        for q, r, _k in sector_centers()
+        for cx, cy in [hex_center(q, r)]
+    ]
+    return {
+        "edge": HEX_EDGE,
+        "rings": HEX_RINGS,
+        "sectors": sectors,
+        **map_bounds(),
+    }
+
+
+def _clamp(value: float, lo: float, hi: float) -> float:
+    return max(lo, min(hi, value))
+
+
+def _dist(ax: float, ay: float, bx: float, by: float) -> float:
+    return math.hypot(ax - bx, ay - by)
+
+
+@dataclass
+class Ship:
+    id: str
+    player_id: int
+    name: str
+    weapon: str
+    color: str
+    x: float
+    y: float
+    heading: float = 0.0
+    speed: float = 0.0
+    hp: float = SHIP_HP
+    max_hp: float = SHIP_HP
+    alive: bool = True
+    waypoints: List[Tuple[float, float]] = field(default_factory=list)
+    target_id: Optional[str] = None
+    switch_ticks: int = 0
+    fire_ticks: int = 0
+    laser_ramp: float = 0.0
+    death_order: Optional[int] = None
+
+
+class Game:
+    def __init__(
+        self,
+        players: Sequence[Any],
+        spawn_positions: Optional[Sequence[Tuple[float, float]]] = None,
+    ) -> None:
+        self.ships: Dict[str, Ship] = {}
+        self.tick = 0
+        self.elapsed = 0.0
+        self.over = False
+        self.ranking: List[Dict[str, Any]] = []
+        self.events: List[Dict[str, Any]] = []
+        self._death_counter = 0
+        self._spawn(players, spawn_positions)
+
+    def _spawn(self, players, spawn_positions) -> None:
+        ring_centers = sorted(
+            [(q, r) for q, r, k in sector_centers() if k == HEX_RINGS],
+            key=lambda qr: math.atan2(hex_center(*qr)[1], hex_center(*qr)[0]),
+        )
+        n = len(players)
+        for i, p in enumerate(players):
+            if spawn_positions and i < len(spawn_positions):
+                x, y = spawn_positions[i]
+            else:
+                q, r = ring_centers[(i * len(ring_centers)) // n % len(ring_centers)]
+                x, y = hex_center(q, r)
+            color = PLAYER_COLORS[(p.id - 1) % len(PLAYER_COLORS)]
+            ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
+                        color=color, x=x, y=y)
+            self.ships[ship.id] = ship
+
+    # ---------- simulation ----------
+
+    def update(self, dt: float = TICK_DT) -> None:
+        if self.over:
+            return
+        self.tick += 1
+        self.elapsed += dt
+        for ship in self.ships.values():
+            if ship.alive:
+                self._move(ship, dt)
+        for ship in self.ships.values():
+            if ship.alive:
+                self._combat(ship, dt)
+        self._resolve_deaths()
+        self._check_end()
+
+    def _move(self, ship: Ship, dt: float) -> None:
+        if ship.waypoints:
+            tx, ty = ship.waypoints[0]
+            dx, dy = tx - ship.x, ty - ship.y
+            d = math.hypot(dx, dy)
+            if d <= ARRIVE_EPS or d <= ship.speed * dt:
+                ship.x, ship.y = tx, ty
+                ship.waypoints.pop(0)
+                return
+            braking = ship.speed * ship.speed / (2.0 * ACCEL)
+            if d <= braking:
+                ship.speed = max(0.0, ship.speed - ACCEL * dt)
+            else:
+                ship.speed = min(MAX_SPEED, ship.speed + ACCEL * dt)
+            ship.heading = math.atan2(dy, dx)
+            move = ship.speed * dt
+            ship.x += math.cos(ship.heading) * move
+            ship.y += math.sin(ship.heading) * move
+        else:
+            ship.speed = max(0.0, ship.speed - ACCEL * dt)
+            if ship.speed <= 0.0:
+                ship.heading = math.pi / 4.0  # rest orientation: 45 deg
+            move = ship.speed * dt
+            ship.x += math.cos(ship.heading) * move
+            ship.y += math.sin(ship.heading) * move
+        bounds = map_bounds()
+        ship.x = _clamp(ship.x, bounds["min_x"], bounds["max_x"])
+        ship.y = _clamp(ship.y, bounds["min_y"], bounds["max_y"])
+
+    def _enemies_in_range(self, ship: Ship, weapon_cfg: Dict[str, Any]) -> List[Ship]:
+        foes = [
+            s for s in self.ships.values()
+            if s.alive and s.player_id != ship.player_id
+            and _dist(ship.x, ship.y, s.x, s.y) <= weapon_cfg["range"]
+        ]
+        foes.sort(key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        return foes
+
+    def _laser_dps(self, ship: Ship) -> float:
+        ramp = WEAPONS["laser"]["ramp"]
+        for t, dps in reversed(ramp):
+            if ship.laser_ramp >= t:
+                return dps
+        return ramp[0][1]
+
+    def _combat(self, ship: Ship, dt: float) -> None:
+        w = WEAPONS[ship.weapon]
+        ship.fire_ticks -= 1
+        if ship.switch_ticks > 0:
+            ship.switch_ticks -= 1
+
+        # validate current target
+        tgt = self.ships.get(ship.target_id) if ship.target_id else None
+        if tgt is not None and (not tgt.alive or _dist(ship.x, ship.y, tgt.x, tgt.y) > w["range"]):
+            ship.target_id = None
+            if ship.weapon == "laser":
+                ship.laser_ramp = 0.0
+            elif ship.weapon == "battery":
+                ship.switch_ticks = max(ship.switch_ticks, w["switch_ticks"])
+
+        # acquire new target
+        if ship.target_id is None and ship.switch_ticks <= 0:
+            foes = self._enemies_in_range(ship, w)
+            if foes:
+                ship.target_id = foes[0].id
+
+        # fire
+        if ship.target_id is not None and ship.fire_ticks <= 0:
+            tgt = self.ships.get(ship.target_id)
+            if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+                if ship.weapon == "mass_battery":
+                    foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
+                    dmg = w["dps"] * w["interval"]
+                    for f in foes:
+                        self._apply_damage(f, dmg)
+                        self.events.append({"kind": "shot", "from": ship.id,
+                                            "to": f.id, "weapon": ship.weapon})
+                else:
+                    if ship.weapon == "laser":
+                        dps = self._laser_dps(ship)
+                        dmg = dps * w["interval"]
+                        ship.laser_ramp += w["interval"]
+                    else:
+                        dmg = w["dps"] * w["interval"]
+                    self._apply_damage(tgt, dmg)
+                    self.events.append({"kind": "shot", "from": ship.id,
+                                        "to": tgt.id, "weapon": ship.weapon})
+                ship.fire_ticks = w["interval_ticks"]
+
+    def _apply_damage(self, target: Ship, dmg: float) -> None:
+        target.hp -= dmg
+
+    def _resolve_deaths(self) -> None:
+        for ship in self.ships.values():
+            if ship.alive and ship.hp <= 0:
+                ship.alive = False
+                ship.waypoints = []
+                ship.target_id = None
+                self._death_counter += 1
+                ship.death_order = self._death_counter
+
+    def _check_end(self) -> None:
+        alive = [s for s in self.ships.values() if s.alive]
+        if self.elapsed >= MATCH_SECONDS or len(alive) <= 1:
+            self.over = True
+            self.ranking = self._compute_ranking(alive)
+
+    def _compute_ranking(self, alive: List[Ship]) -> List[Dict[str, Any]]:
+        result: List[Dict[str, Any]] = []
+        for s in alive:
+            result.append({
+                "id": s.id, "player_id": s.player_id, "name": s.name,
+                "weapon": s.weapon, "alive": True, "rank": 1,
+                "hp": round(s.hp, 1),
+            })
+        dead = sorted(
+            (s for s in self.ships.values() if not s.alive),
+            key=lambda s: -(s.death_order or 0),
+        )
+        rank = 1
+        for s in dead:
+            rank += 1
+            result.append({
+                "id": s.id, "player_id": s.player_id, "name": s.name,
+                "weapon": s.weapon, "alive": False, "rank": rank, "hp": 0.0,
+            })
+        return result
+
+    # ---------- output ----------
+
+    def snapshot(self) -> Dict[str, Any]:
+        ships = []
+        for s in self.ships.values():
+            ships.append({
+                "id": s.id,
+                "player_id": s.player_id,
+                "name": s.name,
+                "color": s.color,
+                "x": round(s.x, 1),
+                "y": round(s.y, 1),
+                "heading": round(s.heading, 4),
+                "hp": round(s.hp, 1),
+                "max_hp": s.max_hp,
+                "weapon": s.weapon,
+                "alive": s.alive,
+                "target_id": s.target_id,
+                "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
+            })
+        events = self.events
+        self.events = []
+        return {
+            "tick": self.tick,
+            "t": round(self.elapsed, 2),
+            "remaining": sum(1 for s in self.ships.values() if s.alive),
+            "time_left": round(max(0.0, MATCH_SECONDS - self.elapsed), 2),
+            "ships": ships,
+            "events": events,
+        }

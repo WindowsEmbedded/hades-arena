@@ -1,0 +1,230 @@
+"""WebSocket lobby + authoritative game loop for Hades Arena."""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import traceback
+from typing import Any, Dict, Optional
+
+import websockets
+from websockets.exceptions import ConnectionClosed
+
+import game
+
+PORT = int(os.environ.get("PORT", "8765"))
+
+
+class Player:
+    def __init__(self, pid: int, name: str, weapon: str, ws) -> None:
+        self.id = pid
+        self.name = name
+        self.weapon = weapon
+        self.ws = ws
+        self.host = False
+        self.ship_id: Optional[str] = None
+
+
+class Room:
+    def __init__(self) -> None:
+        self.players: Dict[Any, Player] = {}
+        self.next_pid = 1
+        self.target_count = 5
+        self.status = "lobby"  # lobby | waiting | playing
+        self.host_ws: Optional[Any] = None
+        self.game: Optional[game.Game] = None
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.loop_task: Optional[asyncio.Task] = None
+
+
+room = Room()
+
+
+def _normalize_weapon(weapon: Any) -> str:
+    return weapon if weapon in game.WEAPONS else "battery"
+
+
+async def _send(ws, obj: Dict[str, Any]) -> None:
+    await ws.send(json.dumps(obj, ensure_ascii=False))
+
+
+async def broadcast(obj: Dict[str, Any]) -> None:
+    dead = []
+    for ws, player in list(room.players.items()):
+        try:
+            await _send(ws, obj)
+        except Exception:
+            dead.append(ws)
+    for ws in dead:
+        room.players.pop(ws, None)
+
+
+def lobby_payload() -> Dict[str, Any]:
+    host_player = room.players.get(room.host_ws) if room.host_ws is not None else None
+    return {
+        "type": "lobby_state",
+        "status": room.status,
+        "target_count": room.target_count,
+        "host_id": host_player.id if host_player is not None else None,
+        "players": [
+            {
+                "id": p.id,
+                "name": p.name,
+                "weapon": p.weapon,
+                "host": p.host,
+            }
+            for p in room.players.values()
+        ],
+    }
+
+
+async def broadcast_lobby() -> None:
+    await broadcast(lobby_payload())
+
+
+def start_game() -> None:
+    players = list(room.players.values())
+    room.game = game.Game(players)
+    for p in players:
+        p.ship_id = str(p.id)
+        p.host = (p.ws == room.host_ws)
+    room.status = "playing"
+    room.loop_task = asyncio.create_task(game_loop())
+
+
+async def game_loop() -> None:
+    g = room.game
+    assert g is not None
+    try:
+        for p in room.players.values():
+            ship = g.ships.get(p.ship_id or "")
+            await _send(p.ws, {
+                "type": "game_start",
+                "map": game.map_info(),
+                "your_ship": p.ship_id,
+                "match_duration": game.MATCH_SECONDS,
+                "players": [
+                    {
+                        "id": s.player_id,
+                        "name": s.name,
+                        "weapon": s.weapon,
+                        "color": s.color,
+                    }
+                    for s in g.ships.values()
+                ],
+                "you": {
+                    "id": p.id,
+                    "color": ship.color if ship else None,
+                },
+            })
+        while not g.over:
+            while not room.queue.empty():
+                player, msg = room.queue.get_nowait()
+                if msg.get("type") == "cmd" and player.ship_id:
+                    ship = g.ships.get(player.ship_id)
+                    if ship is not None and ship.alive:
+                        wps = []
+                        for item in (msg.get("waypoints") or []):
+                            try:
+                                wps.append((float(item[0]), float(item[1])))
+                            except (TypeError, ValueError, IndexError):
+                                continue
+                        ship.waypoints = wps
+            g.update(game.TICK_DT)
+            await broadcast({"type": "state", **g.snapshot()})
+            if not room.players:
+                break
+            await asyncio.sleep(game.TICK_DT)
+        await broadcast({"type": "game_over", "ranking": g.ranking})
+    except Exception:
+        traceback.print_exc()
+    finally:
+        room.game = None
+        for p in room.players.values():
+            p.ship_id = None
+        room.status = "lobby"
+        room.target_count = 5
+        await broadcast_lobby()
+
+
+async def on_disconnect(ws) -> None:
+    player = room.players.pop(ws, None)
+    if player is None:
+        return
+    if room.host_ws == ws:
+        room.host_ws = next(iter(room.players), None)
+        if room.host_ws is not None:
+            room.players[room.host_ws].host = True
+    if room.status == "playing" and room.game is not None and player.ship_id:
+        ship = room.game.ships.get(player.ship_id)
+        if ship is not None and ship.alive:
+            ship.alive = False
+            ship.waypoints = []
+            ship.target_id = None
+            room.game._death_counter += 1
+            ship.death_order = room.game._death_counter
+    await broadcast_lobby()
+
+
+async def handler(ws) -> None:
+    try:
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except json.JSONDecodeError:
+                continue
+            mtype = msg.get("type")
+            if mtype == "join":
+                if room.status == "playing":
+                    await _send(ws, {"type": "error", "message": "对战中，暂时无法加入"})
+                    continue
+                player = Player(
+                    room.next_pid,
+                    str(msg.get("name") or f"玩家{room.next_pid}")[:16],
+                    _normalize_weapon(msg.get("weapon")),
+                    ws,
+                )
+                room.next_pid += 1
+                room.players[ws] = player
+                if room.host_ws is None:
+                    room.host_ws = ws
+                    player.host = True
+                await _send(ws, {"type": "welcome",
+                                 "player_id": player.id,
+                                 "is_host": player.host})
+                await broadcast_lobby()
+                if room.status == "waiting" and len(room.players) >= room.target_count:
+                    start_game()
+            elif mtype == "start":
+                player = room.players.get(ws)
+                if player is not None and player.host and room.status in ("lobby", "waiting"):
+                    try:
+                        room.target_count = max(2, min(8, int(msg.get("player_count", 5))))
+                    except (TypeError, ValueError):
+                        room.target_count = 5
+                    room.status = "waiting"
+                    if len(room.players) >= room.target_count:
+                        start_game()
+                    await broadcast_lobby()
+            elif mtype == "cmd":
+                player = room.players.get(ws)
+                if player is not None and room.status == "playing":
+                    await room.queue.put((player, msg))
+            elif mtype == "ping":
+                await _send(ws, {"type": "pong", "t": msg.get("t")})
+    except ConnectionClosed:
+        pass
+    except Exception:
+        traceback.print_exc()
+    finally:
+        await on_disconnect(ws)
+
+
+async def main() -> None:
+    async with websockets.serve(handler, "0.0.0.0", PORT):
+        print(f"READY ws://0.0.0.0:{PORT}", flush=True)
+        await asyncio.Future()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
