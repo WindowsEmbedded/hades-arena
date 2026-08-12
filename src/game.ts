@@ -24,6 +24,14 @@ function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   return c;
 }
 
+function rampDps(t: number, ramp: Array<[number, number]>): number {
+  let dps = ramp.length ? ramp[0][1] : 0;
+  for (const [at, d] of ramp) {
+    if (t >= at) dps = d;
+  }
+  return dps;
+}
+
 // small constant correction for the sprite nose direction (degrees), tunable
 const SPRITE_TILT_RAD = 0;
 
@@ -46,6 +54,8 @@ interface ShipSnap {
   target_id: string | null;
   waypoints: Array<[number, number]>;
   pending_dest: [number, number] | null;
+  laser_ramp: number;
+  dual_ramps: Record<string, number>;
 }
 
 interface ShotEvent {
@@ -131,6 +141,10 @@ interface RenderShip {
   alive: boolean;
   waypoints: Array<[number, number]>;
   pendingDest: [number, number] | null;
+  playerId: number;
+  targetId: string | null;
+  laserRamp: number;
+  dualRamps: Record<string, number>;
 }
 
 interface Beam {
@@ -513,6 +527,9 @@ export class GameScreen {
           heading: s.heading, targetHeading: s.heading,
           hp: s.hp, maxHp: s.max_hp, alive: s.alive, waypoints: [],
           pendingDest: s.pending_dest,
+          playerId: s.player_id, targetId: s.target_id,
+          laserRamp: s.laser_ramp || 0,
+          dualRamps: s.dual_ramps || {},
         };
         this.ships.set(s.id, rs);
       }
@@ -524,6 +541,10 @@ export class GameScreen {
       rs.alive = s.alive;
       rs.waypoints = s.waypoints;
       rs.pendingDest = s.pending_dest;
+      rs.playerId = s.player_id;
+      rs.targetId = s.target_id;
+      rs.laserRamp = s.laser_ramp || 0;
+      rs.dualRamps = s.dual_ramps || {};
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -564,7 +585,37 @@ export class GameScreen {
       ? `生命 ${Math.ceil(me.hp)} / ${me.maxHp}`
       : '已被摧毁';
     const weapon = me && me.alive ? WEAPONS[me.weapon as WeaponKey] : null;
-    const weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
+    let weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
+    if (me && me.alive && weapon) {
+      const w = weapon;
+      if (me.weapon === 'laser' || me.weapon === 'dual_laser') {
+        const ramp = w.ramp || [];
+        const rampTime = me.weapon === 'laser'
+          ? me.laserRamp
+          : Math.max(0, ...Object.values(me.dualRamps));
+        const dps = rampDps(rampTime, ramp);
+        const stage = ramp.filter(([at]) => rampTime >= at).length;
+        weaponLine += `<br>升档 ${stage}/${ramp.length} · ${dps} DPS · 单次 ${(dps * w.interval).toFixed(1)}`;
+      } else if (me.weapon === 'barrage') {
+        let extras = 0;
+        if (w.addDpsPerTarget && w.maxExtraTargets) {
+          for (const rs of this.ships.values()) {
+            if (!rs.alive || rs.playerId === me.playerId || rs.id === me.targetId) continue;
+            if (Math.hypot(rs.cx - me.cx, rs.cy - me.cy) <= w.range) extras++;
+          }
+          extras = Math.min(w.maxExtraTargets, extras);
+        }
+        const dps = (w.dps || 0) + (w.addDpsPerTarget || 0) * extras;
+        const perShot = dps * w.interval;
+        weaponLine += `<br>${dps} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
+      } else if (me.weapon === 'battery') {
+        const dps = w.dps || 0;
+        weaponLine += `<br>${dps} DPS · 单次 ${(dps * w.interval).toFixed(0)}`;
+      } else if (me.weapon === 'mass_battery') {
+        const dps = w.dps || 0;
+        weaponLine += `<br>${dps} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
+      }
+    }
     let travelLine = '';
     if (me && me.alive && me.waypoints.length > 0) {
       let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;

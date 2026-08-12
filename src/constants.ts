@@ -20,6 +20,8 @@ export const WEAPONS: Record<WeaponKey, {
   blast?: number;
   suppressionBlast?: number;
   minRange?: number;
+  addDpsPerTarget?: number;
+  maxExtraTargets?: number;
 }> = {
   battery: {
     label: '火炮',
@@ -45,15 +47,19 @@ export const WEAPONS: Record<WeaponKey, {
   },
   barrage: {
     label: '密集弹幕',
+    dps: 564,
     range: 120,
     interval: 0.5,
     maxTargets: 1,
+    addDpsPerTarget: 676,
+    maxExtraTargets: 2,
   },
   dual_laser: {
     label: '双重激光',
     range: 120,
     interval: 0.2,
     maxTargets: 2,
+    ramp: [[0, 566], [3, 840], [6, 2264]],
   },
   dart_launcher: {
     label: '达特发射器',

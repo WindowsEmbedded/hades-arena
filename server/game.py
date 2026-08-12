@@ -704,6 +704,8 @@ class Game:
                 "weapon": s.weapon,
                 "alive": s.alive,
                 "target_id": s.target_id,
+                "laser_ramp": round(s.laser_ramp, 2),
+                "dual_ramps": {k: round(v, 2) for k, v in s.dual_ramps.items()},
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })
