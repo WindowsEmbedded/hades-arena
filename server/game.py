@@ -51,6 +51,18 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "interval_ticks": 4, "max_targets": 1, "switch_ticks": 0,
         "ramp": ((0.0, 158.0), (3.0, 356.0), (6.0, 2000.0)),
     },
+    "barrage": {
+        "label": "密集弹幕",
+        "dps": 564.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 40,
+        "add_dps_per_target": 676.0, "max_extra_targets": 2,
+    },
+    "dual_laser": {
+        "label": "双重激光",
+        "range": 120.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 2, "switch_ticks": 0,
+        "ramp": ((0.0, 566.0), (3.0, 840.0), (6.0, 2264.0)),
+    },
     "dart_launcher": {
         "label": "达特发射器",
         "range": 234.0, "interval": 10.0, "interval_ticks": 200,
@@ -211,6 +223,7 @@ class Ship:
     switch_ticks: int = 0
     fire_ticks: int = 0
     laser_ramp: float = 0.0
+    dual_ramps: Dict[str, float] = field(default_factory=dict)
     death_order: Optional[int] = None
 
 
@@ -398,6 +411,12 @@ class Game:
         foes.sort(key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
         return foes
 
+    def _ramp_dps(self, ramp_time: float, ramp: Sequence[Tuple[float, float]]) -> float:
+        for t, dps in reversed(ramp):
+            if ramp_time >= t:
+                return dps
+        return ramp[0][1]
+
     def _laser_dps(self, ship: Ship) -> float:
         ramp = WEAPONS["laser"]["ramp"]
         for t, dps in reversed(ramp):
@@ -448,6 +467,37 @@ class Game:
                         self._apply_damage(f, dmg)
                         self.events.append({"kind": "shot", "from": ship.id,
                                             "to": f.id, "weapon": ship.weapon})
+                elif ship.weapon == "barrage":
+                    # single target; bonus damage per extra enemy in range (capped)
+                    foes = self._enemies_in_range(ship, w)
+                    extras = sum(1 for f in foes if f.id != tgt.id)
+                    dmg = (w["dps"] + w["add_dps_per_target"]
+                           * min(w["max_extra_targets"], extras)) * w["interval"]
+                    self._apply_damage(tgt, dmg)
+                    self.events.append({"kind": "shot", "from": ship.id,
+                                        "to": tgt.id, "weapon": ship.weapon})
+                elif ship.weapon == "dual_laser":
+                    # two beams; damage only ramps while BOTH beams are active
+                    foes = self._enemies_in_range(ship, w)[: w["max_targets"]]
+                    current = {f.id for f in foes}
+                    for tid in list(ship.dual_ramps):
+                        if tid not in current:
+                            del ship.dual_ramps[tid]
+                    if len(foes) == 2:
+                        for f in foes:
+                            ramp = ship.dual_ramps.get(f.id, 0.0)
+                            dmg = self._ramp_dps(ramp, w["ramp"]) * w["interval"]
+                            ship.dual_ramps[f.id] = ramp + w["interval"]
+                            self._apply_damage(f, dmg)
+                            self.events.append({"kind": "shot", "from": ship.id,
+                                                "to": f.id, "weapon": ship.weapon})
+                    else:
+                        ship.dual_ramps.clear()
+                        for f in foes:
+                            dmg = w["ramp"][0][1] * w["interval"]  # base stage
+                            self._apply_damage(f, dmg)
+                            self.events.append({"kind": "shot", "from": ship.id,
+                                                "to": f.id, "weapon": ship.weapon})
                 else:
                     if ship.weapon == "laser":
                         dps = self._laser_dps(ship)

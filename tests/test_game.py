@@ -316,6 +316,52 @@ class ParkingTest(unittest.TestCase):
         self.assertAlmostEqual(ship.y, belt["y"] - game.PARK_OFFSET_AU, delta=10.0)
 
 
+class BarrageTest(unittest.TestCase):
+    def test_barrage_bonus_damage_per_extra_enemy(self):
+        g = make_game(["barrage", "battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (100.0, 60.0), (0.0, 100.0)])
+        for i in range(2, 5):
+            g.ships[str(i)].fire_ticks = 10 ** 9  # enemies do not fire
+        b = g.ships["2"]
+        for _ in range(10):
+            g.update()
+        # primary + 2 extra enemies: (564 + 676*2) * 0.5
+        self.assertAlmostEqual(b.hp, 10000.0 - (564.0 + 676.0 * 2) * 0.5, places=1)
+
+    def test_barrage_no_bonus_with_single_enemy(self):
+        g = make_game(["barrage", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        b = g.ships["2"]
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(b.hp, 10000.0 - 564.0 * 0.5, places=1)
+
+
+class DualLaserTest(unittest.TestCase):
+    def test_dual_laser_two_beams_ramp_together(self):
+        g = make_game(["dual_laser", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (0.0, 100.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        g.ships["3"].fire_ticks = 10 ** 9
+        b, c = g.ships["2"], g.ships["3"]
+        for _ in range(60):  # 3s: stage 0 (566)
+            g.update()
+        self.assertAlmostEqual(b.hp, 10000.0 - 566.0 * 3.0, places=1)
+        self.assertAlmostEqual(c.hp, 10000.0 - 566.0 * 3.0, places=1)
+        for _ in range(60):  # 3s..6s: stage 1 (840)
+            g.update()
+        self.assertAlmostEqual(b.hp, 10000.0 - (566.0 * 3.0 + 840.0 * 3.0), places=1)
+        self.assertAlmostEqual(c.hp, 10000.0 - (566.0 * 3.0 + 840.0 * 3.0), places=1)
+
+    def test_dual_laser_single_beam_stays_base(self):
+        g = make_game(["dual_laser", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        g.ships["2"].fire_ticks = 10 ** 9
+        b = g.ships["2"]
+        for _ in range(120):  # 6s: single beam stays at base 566
+            g.update()
+        self.assertAlmostEqual(b.hp, 10000.0 - 566.0 * 6.0, places=1)
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles
