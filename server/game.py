@@ -28,8 +28,8 @@ CIRCLE_CENTER = (0.0, 0.0)
 CIRCLE_SHRINK_INTERVAL = 20.0
 CIRCLE_MIN_RADIUS = 80.0   # 10th shrink lands exactly on 80 AU
 # center-sector belts: parked ships (35 AU below) must be outside the 10th circle
-CENTER_BELT_MIN_DIST = 125.0
-CENTER_BELT_MAX_DIST = 170.0
+CENTER_BELT_MIN_DIST = 120.0
+CENTER_BELT_MAX_DIST = 150.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
