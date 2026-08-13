@@ -1665,6 +1665,42 @@ class CerberusTest(unittest.TestCase):
         self.assertEqual(cerb["player_id"], 0)
         self.assertEqual(cerb["cerberus_type"], "sentinel")
 
+    def test_cerberus_waits_before_continuing_chase(self):
+        g = make_game(["battery", "battery"], positions=[(150.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        p = g.ships["1"]
+        p.parked_at = (150.0, 0.0)
+        p.x, p.y = 150.0, -35.0
+        for _ in range(80):  # cerberus is en route to the first goal
+            g.update()
+        self.assertTrue(c.waypoints)  # sailing is not interrupted
+        # target moves to another belt inside the same sector before arrival
+        p.parked_at = (-150.0, 0.0)
+        p.x, p.y = -150.0, -35.0
+        for _ in range(400):  # finish the sail, arrive, then start the pause
+            g.update()
+            if not c.waypoints and c.cerberus_pause_ticks > 0:
+                break
+        self.assertTrue(c.cerberus_awake)
+        self.assertEqual(c.waypoints, [])
+        self.assertGreater(c.cerberus_pause_ticks, 0)  # random wait before re-chasing
+        wps = list(c.waypoints)
+        for _ in range(10):
+            g.update()
+        self.assertEqual(c.waypoints, wps)  # still waiting
+
+    def test_no_interceptor_in_player_spawn_sector(self):
+        players = [SimpleNamespace(id=1, name="A", weapon="battery", shield="none")]
+        for seed in range(1, 12):
+            g = game.Game(players, spawn_positions=[(300.0, 0.0)],
+                          rng=random.Random(seed), cerberus_level="mid")
+            ps = g._sector_of(300.0, 0.0)
+            cerbs = [s for s in g.ships.values() if s.cerberus_type and s.cerberus_sector == ps]
+            self.assertTrue(all(c.cerberus_type != "interceptor" for c in cerbs),
+                            f"seed {seed}: interceptor in player spawn sector")
+
 
 if __name__ == "__main__":
     unittest.main()

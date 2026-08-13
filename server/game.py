@@ -8,7 +8,7 @@ from __future__ import annotations
 import math
 import random
 from dataclasses import dataclass, field
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 TICK_RATE = 20
 TICK_DT = 1.0 / TICK_RATE
@@ -373,6 +373,7 @@ class Ship:
     ai_ticks: int = 0
     cerberus_sector: Optional[Tuple[int, int]] = None  # home sector for activation
     cerberus_awake: bool = False  # chases only while a player is in its home sector
+    cerberus_pause_ticks: int = 0  # random wait between chases after arriving
 
 
 @dataclass
@@ -428,12 +429,14 @@ class Game:
             key=lambda qr: math.atan2(hex_center(*qr)[1], hex_center(*qr)[0]),
         )
         n = len(players)
+        self._player_spawn_sectors: Set[Tuple[int, int]] = set()
         for i, p in enumerate(players):
             if spawn_positions and i < len(spawn_positions):
                 x, y = spawn_positions[i]
             else:
                 q, r = ring_centers[(i * len(ring_centers)) // n % len(ring_centers)]
                 x, y = hex_center(q, r)
+            self._player_spawn_sectors.add(self._sector_of(x, y))
             color = PLAYER_COLORS[(p.id - 1) % len(PLAYER_COLORS)]
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
@@ -471,6 +474,8 @@ class Game:
                     continue
                 cx, cy = hex_center(q, r)
                 for ctype, (lo, hi) in variant.items():
+                    if ctype == "interceptor" and (q, r) in self._player_spawn_sectors:
+                        continue  # never spawn interceptors in player spawn sectors
                     for _ in range(rng.randint(lo, hi)):
                         self._add_cerberus(ctype, cx, cy, q, r)
 
@@ -530,18 +535,22 @@ class Game:
         ]
         if not targets:
             ship.cerberus_awake = False
+            ship.cerberus_pause_ticks = 0
             ship.waypoints = []
             return
         ship.cerberus_awake = True
-        ship.ai_ticks -= 1
-        if ship.ai_ticks > 0:
-            return
-        ship.ai_ticks = 20  # re-path every 1s
+        if ship.waypoints:
+            return  # finish the current sail first; never interrupt it
         w = WEAPONS[ship.weapon]
         target = min(targets, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
         if _dist(ship.x, ship.y, target.x, target.y) <= w["range"]:
-            ship.waypoints = []
-            return
+            ship.cerberus_pause_ticks = 0
+            return  # in range: stop and fire
+        if ship.cerberus_pause_ticks > 0:
+            ship.cerberus_pause_ticks -= 1
+            return  # waiting a few seconds before the next chase
+        rng = self._rng or random
+        ship.cerberus_pause_ticks = rng.randint(40, 160)  # random 2-8s wait
         ship.waypoints = [self._cerberus_goal(target)]
 
     # ---------- commands ----------
