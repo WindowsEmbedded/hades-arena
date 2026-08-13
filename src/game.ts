@@ -540,6 +540,7 @@ export class GameScreen {
     window.addEventListener('keyup', (e) => {
       if (e.key === 'Alt') this.altHeld = false;
     });
+    window.addEventListener('blur', () => { this.altHeld = false; });
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -1983,7 +1984,7 @@ export class GameScreen {
       ctx.setLineDash([]);
       const wdef = WEAPONS[ms.weapon as WeaponKey];
       const selMs = this.inspected?.kind === 'missile' && this.inspected.id === ms.id;
-      if (!this.altHeld && !selMs) continue;
+      if (this.altHeld || selMs) {
       // blast range around the missile destination
       if (wdef.blast) {
         const br = wdef.blast * this.transform.scale;
@@ -2007,6 +2008,7 @@ export class GameScreen {
         ctx.strokeStyle = own ? 'rgba(255,120,120,0.5)' : 'rgba(255,120,120,0.28)';
         ctx.lineWidth = 1;
         ctx.stroke();
+      }
       }
       if (sprite) {
         const heading = Math.atan2(ms.dest_y - ms.y, ms.dest_x - ms.x);

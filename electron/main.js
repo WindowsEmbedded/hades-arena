@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain } = require('electron');
+const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
 
 let testCounter = 1;
@@ -19,6 +19,7 @@ function createWindow(query = {}) {
 }
 
 app.whenReady().then(() => {
+  Menu.setApplicationMenu(null); // no menu bar: Alt must reach the game page
   createWindow();
 });
 
