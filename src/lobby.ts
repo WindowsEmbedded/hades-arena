@@ -73,7 +73,7 @@ export class Lobby {
       this.weapon.value = opts.defaultWeapon;
     }
     this.shield.replaceChildren();
-    for (const val of ['none', 'alpha', 'impulse']) {
+    for (const val of Object.keys(SHIELDS)) {
       const opt = doc.createElement('option');
       opt.value = val;
       opt.textContent = SHIELDS[val]?.label ?? val;
