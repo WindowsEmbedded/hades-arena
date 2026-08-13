@@ -132,6 +132,8 @@ async def game_loop() -> None:
                     g.apply_pending(player.ship_id, msg.get("waypoint"))
                 elif msg.get("type") == "activate_shield" and player.ship_id:
                     g.activate_shield(player.ship_id)
+                elif msg.get("type") == "toggle_chain_mode" and player.ship_id:
+                    g.toggle_chain_mode(player.ship_id)
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -219,7 +221,7 @@ async def handler(ws) -> None:
                 if player is not None and room.status != "playing":
                     player.shield = _normalize_shield(msg.get("shield"))
                     await broadcast_lobby()
-            elif mtype == "cmd" or mtype == "pending" or mtype == "activate_shield":
+            elif mtype == "cmd" or mtype == "pending" or mtype == "activate_shield" or mtype == "toggle_chain_mode":
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))

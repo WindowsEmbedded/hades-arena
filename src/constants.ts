@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -25,6 +25,10 @@ export const WEAPONS: Record<WeaponKey, {
   missileSpeed?: number;
   missileDamage?: number;
   suppressionDamage?: number;
+  linkRange?: number;
+  linkDpsPct?: number;
+  linkRangePerLink?: number;
+  maxLinks?: number;
 }> = {
   battery: {
     label: '火炮',
@@ -94,6 +98,18 @@ export const WEAPONS: Record<WeaponKey, {
     missileDamage: 9850,
     suppressionDamage: 2500,
   },
+  chain_ray: {
+    label: '链式射线',
+    dps: 630,
+    range: 160,
+    interval: 0.2,
+    maxTargets: 1,
+    switchSeconds: 3,
+    linkRange: 360,
+    linkDpsPct: 20,
+    linkRangePerLink: 32,
+    maxLinks: 2,
+  },
 };
 
 export const WEAPON_KEYS = Object.keys(WEAPONS) as WeaponKey[];
@@ -126,6 +142,9 @@ export const MODULE_ICONS: Record<string, string> = {
   regen: 'img/Mod_PassiveShield_Icon.png',
   omega: 'img/Mod_ShieldsStrong_Icon.png',
   motion: 'img/Mod_MotionShields_Icon.png',
+  chain_ray: 'img/Mod_ChainRay_Icon.png',
+  chain_ray_linked: 'img/Mod_ChainRayLinked_Icon.png',
+  chain_ray_unlinked: 'img/Mod_ChainRayUnlinked_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;

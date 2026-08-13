@@ -101,6 +101,9 @@ interface ShipSnap {
   shield_timer: number;
   shield_hp: number;
   shield_regen_ticks: number;
+  chain_mode: string;
+  chain_links: number;
+  chain_linked_to: string | null;
 }
 
 interface ShotEvent {
@@ -209,6 +212,9 @@ interface RenderShip {
   shieldTimer: number;
   shieldHp: number;
   shieldRegenTicks: number;
+  chainMode: string;
+  chainLinks: number;
+  chainLinkedTo: string | null;
 }
 
 interface Beam {
@@ -274,6 +280,7 @@ export class GameScreen {
   private shieldStatusEl: HTMLSpanElement | null = null;
   private shieldSquareEl: HTMLDivElement | null = null;
   private weaponStatusEl: HTMLSpanElement | null = null;
+  private chainIconImgEl: HTMLImageElement | null = null;
   private iconsKey = '';
   private inspected: { kind: 'ship'; id: string } | { kind: 'missile'; id: number } | null = null;
   private pressPos: { x: number; y: number } | null = null;
@@ -760,6 +767,9 @@ export class GameScreen {
           shieldTimer: s.shield_timer || 0,
           shieldHp: s.shield_hp || 0,
           shieldRegenTicks: s.shield_regen_ticks || 0,
+          chainMode: s.chain_mode || 'attack',
+          chainLinks: s.chain_links || 0,
+          chainLinkedTo: s.chain_linked_to || null,
         };
         this.ships.set(s.id, rs);
       }
@@ -783,6 +793,9 @@ export class GameScreen {
       rs.shieldTimer = s.shield_timer || 0;
       rs.shieldHp = s.shield_hp || 0;
       rs.shieldRegenTicks = s.shield_regen_ticks || 0;
+      rs.chainMode = s.chain_mode || 'attack';
+      rs.chainLinks = s.chain_links || 0;
+      rs.chainLinkedTo = s.chain_linked_to || null;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -803,7 +816,7 @@ export class GameScreen {
         } else {
           continue;
         }
-        const dur = ev.weapon === 'laser' ? 0.35 : 0.25;
+        const dur = (ev.weapon === 'laser' || ev.weapon === 'chain_ray') ? 0.35 : 0.25;
         this.beams.push({
           x1: a.cx, y1: a.cy, x2: tx, y2: ty,
           color: ev.from === this.myShipId ? '#80D8FB' : '#FF608E',
@@ -829,6 +842,7 @@ export class GameScreen {
     this.shieldStatusEl = null;
     this.shieldSquareEl = null;
     this.weaponStatusEl = null;
+    this.chainIconImgEl = null;
     if (!ship) {
       this.moduleIconsEl.style.display = 'none';
       return;
@@ -859,6 +873,17 @@ export class GameScreen {
         this.shieldSquareEl = sq;
       } else if (key === ship.weapon) {
         this.weaponStatusEl = st;
+        if (ship.weapon === 'chain_ray') {
+          this.chainIconImgEl = img;
+          const alt = ship.chainMode === 'support'
+            ? (ship.chainLinkedTo ? 'chain_ray_linked' : 'chain_ray_unlinked')
+            : '';
+          if (alt) img.src = MODULE_ICONS[alt] || img.src;
+          if (own) {
+            sq.classList.add('clickable');
+            sq.addEventListener('click', () => this.send({ type: 'toggle_chain_mode' }));
+          }
+        }
       }
       const isShield = key in SHIELDS && key !== 'none';
       container.appendChild(wrap);
@@ -1001,6 +1026,20 @@ export class GameScreen {
         const rampTime = ship.weapon === 'laser' ? ship.laserRamp : Math.max(0, ...ship.dualRamps);
         const stage = ramp.filter(([at]) => rampTime >= at).length;
         this.weaponStatusEl.textContent = `升档 ${stage}/${ramp.length}`;
+      } else if (ship.weapon === 'chain_ray') {
+        if (this.chainIconImgEl) {
+          const alt = ship.chainMode === 'support'
+            ? (ship.chainLinkedTo ? 'chain_ray_linked' : 'chain_ray_unlinked')
+            : '';
+          this.chainIconImgEl.src = alt
+            ? (MODULE_ICONS[alt] || this.chainIconImgEl.src)
+            : MODULE_ICONS.chain_ray;
+        }
+        if (ship.chainMode === 'support') {
+          this.weaponStatusEl.textContent = ship.chainLinkedTo ? '支援·已链接' : '支援·未链接';
+        } else {
+          this.weaponStatusEl.textContent = ship.chainLinks > 0 ? `攻击·${ship.chainLinks}链` : '攻击';
+        }
       } else {
         this.weaponStatusEl.textContent = '';
       }
@@ -1068,6 +1107,7 @@ export class GameScreen {
     this.drawBeams();
     this.drawShips();
     this.drawSelectedTarget();
+    this.drawChainLinks();
     this.drawShipWarnings();
     this.drawMissiles();
     this.drawExplosions();
@@ -1180,8 +1220,24 @@ export class GameScreen {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fill();
       }
+      // chain ray support mode: light-blue translucent link-range circle
+      if (rs.weapon === 'chain_ray' && rs.chainMode === 'support') {
+        const lr = (w.linkRange || 360) * scale;
+        ctx.beginPath();
+        ctx.arc(sx, sy, lr, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(128,216,251,0.08)';
+        ctx.fill();
+        if (own) {
+          ctx.font = '12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(128,216,251,0.85)';
+          ctx.fillText(`链接范围 ${w.linkRange || 360} AU`, sx, sy - lr - 8);
+        }
+        continue;
+      }
       // attack range: colorless semi-transparent circle, no dashed border
-      const r = w.range * scale;
+      const effRange = w.range + (w.linkRangePerLink || 0) * (rs.chainLinks || 0);
+      const r = effRange * scale;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fillStyle = own ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)';
@@ -1190,7 +1246,7 @@ export class GameScreen {
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
-        ctx.fillText(`射程 ${w.range} AU`, sx, sy - r - 8);
+        ctx.fillText(`射程 ${effRange} AU`, sx, sy - r - 8);
       }
     }
   }
@@ -1215,6 +1271,11 @@ export class GameScreen {
         extras = Math.min(w.maxExtraTargets, extras);
       }
       return ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
+    }
+    if (rs.weapon === 'chain_ray') {
+      if (rs.chainMode === 'support') return 0;
+      const links = rs.chainLinks || 0;
+      return (w.dps || 0) * (1 + (w.linkDpsPct || 0) * links / 100) * mult;
     }
     return (w.dps || 0) * mult;
   }
@@ -1276,9 +1337,29 @@ export class GameScreen {
         this.addDetailRow(panel, '护盾', txt);
       }
       this.addDetailRow(panel, '武器', w.label);
-      this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
-      this.addDetailRow(panel, '射程', `${w.range} AU`);
-      this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+      if (ship.weapon === 'chain_ray') {
+        const support = ship.chainMode === 'support';
+        this.addDetailRow(panel, '模式', support ? '支援' : '攻击');
+        if (support) {
+          if (ship.chainLinkedTo) {
+            const lt = this.ships.get(ship.chainLinkedTo);
+            this.addDetailRow(panel, '支援目标', lt ? lt.name : ship.chainLinkedTo);
+          }
+          this.addDetailRow(panel, 'DPS', '—');
+          this.addDetailRow(panel, '射程', `链接范围 ${w.linkRange} AU`);
+          this.addDetailRow(panel, '攻击间隔', '—');
+        } else {
+          const links = ship.chainLinks || 0;
+          const effRange = w.range + (w.linkRangePerLink || 0) * links;
+          this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
+          this.addDetailRow(panel, '射程', `${effRange} AU`);
+          this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+        }
+      } else {
+        this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
+        this.addDetailRow(panel, '射程', `${w.range} AU`);
+        this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+      }
     }
     panel.hidden = false;
   }
@@ -1422,7 +1503,7 @@ export class GameScreen {
       ctx.lineTo(this.toScreenX(b.x2), this.toScreenY(b.y2));
       ctx.strokeStyle = b.color;
       ctx.globalAlpha = alpha * 0.85;
-      ctx.lineWidth = b.weapon === 'laser' ? 2.5 : b.weapon === 'pulse' ? 3 : 1.5;
+      ctx.lineWidth = (b.weapon === 'laser' || b.weapon === 'chain_ray') ? 2.5 : b.weapon === 'pulse' ? 3 : 1.5;
       ctx.stroke();
       ctx.globalAlpha = 1;
     }
@@ -1633,6 +1714,23 @@ export class GameScreen {
       ctx.strokeStyle = 'rgba(255,215,0,0.95)';
       ctx.lineWidth = 1.5;
       ctx.stroke();
+    }
+  }
+
+  private drawChainLinks(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive || rs.weapon !== 'chain_ray' || rs.chainMode !== 'support' || !rs.chainLinkedTo) continue;
+      const tgt = this.ships.get(rs.chainLinkedTo);
+      if (!tgt || !tgt.alive) continue;
+      ctx.beginPath();
+      ctx.setLineDash([5, 4]);
+      ctx.strokeStyle = 'rgba(128,216,251,0.75)';
+      ctx.lineWidth = 1.5;
+      ctx.moveTo(this.toScreenX(rs.cx), this.toScreenY(rs.cy));
+      ctx.lineTo(this.toScreenX(tgt.cx), this.toScreenY(tgt.cy));
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
   }
 

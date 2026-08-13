@@ -84,6 +84,13 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "missile": {"speed": 25.0, "damage": 9850.0, "blast": 120.0, "hp": 1000.0,
                     "suppression": {"damage": 2500.0, "blast": 80.0}},
     },
+    "chain_ray": {
+        "label": "链式射线",
+        "dps": 630.0, "range": 160.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 1, "switch_ticks": 60,
+        "link_range": 360.0, "link_dps_pct": 0.2,
+        "link_range_per_link": 32.0, "max_incoming_links": 2,
+    },
 }
 
 SHIELDS: Dict[str, Dict[str, Any]] = {
@@ -267,6 +274,10 @@ class Ship:
     laser_ramp: float = 0.0
     dual_ramps: List[float] = field(default_factory=lambda: [0.0, 0.0])
     damage_mult: float = 1.0
+    team: int = 0
+    chain_mode: str = "attack"  # attack | support (chain ray)
+    chain_links: int = 0        # incoming support links
+    chain_linked_to: Optional[str] = None  # ship id this support ray boosts
     shield: str = "none"
     shield_phase: str = "ready"  # ready | active | cooling
     shield_ticks: int = 0       # effect remaining while active
@@ -336,6 +347,7 @@ class Game:
             ship = Ship(id=str(p.id), player_id=p.id, name=p.name, weapon=p.weapon,
                         color=color, x=x, y=y)
             ship.shield = getattr(p, "shield", "none")
+            ship.team = getattr(p, "team", p.id)
             ship.shield_phase = "ready"
             ship.shield_ticks = 0
             if ship.shield == "regen":
@@ -420,6 +432,7 @@ class Game:
         for ship in self.ships.values():
             if ship.alive:
                 self._move(ship, dt)
+        self._update_chain_links()
         for ship in self.ships.values():
             if ship.alive:
                 self._combat(ship, dt)
@@ -429,6 +442,43 @@ class Game:
         self._apply_circle()
         self._resolve_deaths()
         self._check_end()
+
+    def _update_chain_links(self) -> None:
+        """Recompute chain-ray support links each tick (support -> attack, same team).
+
+        A support-mode ray links to the nearest friendly attack-mode chain-ray ship
+        within link_range that still has spare incoming-link capacity. In the current
+        FFA each ship has its own team, so links only form when ships share a team id
+        (e.g. future chain-ray drones / team play); iteration order is by ship id.
+        """
+        for s in self.ships.values():
+            s.chain_links = 0
+            s.chain_linked_to = None
+        supporters = [
+            s for s in self.ships.values()
+            if s.alive and s.weapon == "chain_ray" and s.chain_mode == "support"
+        ]
+        supported = [
+            s for s in self.ships.values()
+            if s.alive and s.weapon == "chain_ray" and s.chain_mode == "attack"
+        ]
+        w = WEAPONS["chain_ray"]
+        for sup in supporters:
+            best: Optional[Ship] = None
+            best_d: Optional[float] = None
+            for tgt in supported:
+                if tgt.team != sup.team or tgt.id == sup.id:
+                    continue
+                if tgt.chain_links >= w["max_incoming_links"]:
+                    continue
+                d = _dist(sup.x, sup.y, tgt.x, tgt.y)
+                if d > w["link_range"]:
+                    continue
+                if best_d is None or d < best_d:
+                    best, best_d = tgt, d
+            if best is not None:
+                sup.chain_linked_to = best.id
+                best.chain_links += 1
 
     def _move(self, ship: Ship, dt: float) -> None:
         if ship.waypoints:
@@ -463,14 +513,17 @@ class Game:
         ship.x = _clamp(ship.x, bounds["min_x"], bounds["max_x"])
         ship.y = _clamp(ship.y, bounds["min_y"], bounds["max_y"])
 
-    def _enemies_in_range(self, ship: Ship, weapon_cfg: Dict[str, Any]) -> List[Ship]:
+    def _enemies_in_range(self, ship: Ship, weapon_cfg: Dict[str, Any],
+                          range_override: Optional[float] = None) -> List[Ship]:
+        rng = weapon_cfg["range"] if range_override is None else range_override
         foes = [
             s for s in self.ships.values()
-            if s.alive and s.player_id != ship.player_id
-            and weapon_cfg.get("min_range", 0.0) <= _dist(ship.x, ship.y, s.x, s.y) <= weapon_cfg["range"]
+            if s.alive and s.team != ship.team
+            and weapon_cfg.get("min_range", 0.0) <= _dist(ship.x, ship.y, s.x, s.y) <= rng
         ]
         foes.sort(key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
         return foes
+
 
     def _ramp_dps(self, ramp_time: float, ramp: Sequence[Tuple[float, float]]) -> float:
         for t, dps in reversed(ramp):
@@ -485,8 +538,22 @@ class Game:
                 return dps
         return ramp[0][1]
 
+    def _chain_ray_stats(self, ship: Ship) -> Tuple[float, float]:
+        """Effective (dps, range) of an attack-mode chain ray with support links."""
+        w = WEAPONS["chain_ray"]
+        n = ship.chain_links
+        dps = w["dps"] * (1.0 + w["link_dps_pct"] * n)
+        rng = w["range"] + w["link_range_per_link"] * n
+        return dps, rng
+
     def _combat(self, ship: Ship, dt: float) -> None:
         w = WEAPONS[ship.weapon]
+        eff_range = w["range"]
+        eff_dps: Optional[float] = w.get("dps")
+        if ship.weapon == "chain_ray":
+            if ship.chain_mode == "support":
+                return  # support rays do not attack or intercept anything
+            eff_dps, eff_range = self._chain_ray_stats(ship)
         ship.fire_ticks -= 1
         if ship.switch_ticks > 0:
             ship.switch_ticks -= 1
@@ -494,17 +561,17 @@ class Game:
         # validate current target
         tgt = self.ships.get(ship.target_id) if ship.target_id else None
         if tgt is not None and (not tgt.alive
-                                or _dist(ship.x, ship.y, tgt.x, tgt.y) > w["range"]
+                                or _dist(ship.x, ship.y, tgt.x, tgt.y) > eff_range
                                 or _dist(ship.x, ship.y, tgt.x, tgt.y) < w.get("min_range", 0.0)):
             ship.target_id = None
             if ship.weapon == "laser":
                 ship.laser_ramp = 0.0
-            elif ship.weapon == "battery":
+            elif ship.weapon in ("battery", "chain_ray"):
                 ship.switch_ticks = max(ship.switch_ticks, w["switch_ticks"])
 
         # acquire new target
         if ship.target_id is None and ship.switch_ticks <= 0:
-            foes = self._enemies_in_range(ship, w)
+            foes = self._enemies_in_range(ship, w, eff_range)
             if foes:
                 ship.target_id = foes[0].id
 
@@ -513,7 +580,7 @@ class Game:
             if "missile" in w:
                 # launcher: fire a missile at the current target (if any)
                 tgt = self.ships.get(ship.target_id) if ship.target_id else None
-                if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+                if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= eff_range:
                     self._launch_missile(ship, tgt, w)
                     ship.fire_ticks = w["interval_ticks"]
                 return
@@ -533,7 +600,7 @@ class Game:
             # regular weapon: keep attacking its ship target; missiles are only
             # intercepted when the weapon is idle (no ship target in range)
             tgt = self.ships.get(ship.target_id) if ship.target_id else None
-            if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+            if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= eff_range:
                 if ship.weapon == "mass_battery":
                     targets = self._multi_targets(ship, w)
                     dmg = w["dps"] * w["interval"] * ship.damage_mult
@@ -568,7 +635,7 @@ class Game:
                         dmg = dps * w["interval"] * ship.damage_mult
                         ship.laser_ramp += w["interval"]
                     else:
-                        dmg = w["dps"] * w["interval"] * ship.damage_mult
+                        dmg = (eff_dps if eff_dps is not None else w["dps"]) * w["interval"] * ship.damage_mult
                     self._apply_damage(tgt, dmg)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
@@ -577,12 +644,12 @@ class Game:
                 # idle: intercept the nearest hostile missile in range
                 hostile = [
                     ms for ms in self.missiles
-                    if self._missile_owner(ms) != ship.player_id
-                    and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
+                    if self._missile_team(ms) != ship.team
+                    and _dist(ship.x, ship.y, ms.x, ms.y) <= eff_range
                 ]
                 if hostile:
                     ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
-                    ms.hp -= self._damage_per_shot(ship, w)
+                    ms.hp -= self._damage_per_shot(ship, w, eff_dps)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": f"m{ms.id}", "weapon": ship.weapon,
                                         "to_x": ms.x, "to_y": ms.y})
@@ -591,6 +658,7 @@ class Game:
                             self.missiles.remove(ms)
                         self._destroy_missile(ms, ship)
                     ship.fire_ticks = w["interval_ticks"]
+
 
     def _park_ship(self, ship: Ship, ax: float, ay: float) -> None:
         """Park the ship below the asteroid, stacked under earlier arrivals."""
@@ -644,23 +712,25 @@ class Game:
                     return
         target.hp -= dmg
 
-    def _damage_per_shot(self, ship: Ship, w: Dict[str, Any]) -> float:
+    def _damage_per_shot(self, ship: Ship, w: Dict[str, Any],
+                         eff_dps: Optional[float] = None) -> float:
         if ship.weapon == "laser":
             return 158.0 * w["interval"] * ship.damage_mult  # base ramp stage
         if ship.weapon == "dual_laser":
             return w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base ramp stage
-        return w["dps"] * w["interval"] * ship.damage_mult
+        return (eff_dps if eff_dps is not None else w["dps"]) * w["interval"] * ship.damage_mult
 
-    def _missile_owner(self, ms: Missile) -> Optional[int]:
+
+    def _missile_team(self, ms: Missile) -> Optional[int]:
         ship = self.ships.get(ms.from_id)
-        return ship.player_id if ship else None
+        return ship.team if ship else None
 
     def _multi_targets(self, ship: Ship, w: Dict[str, Any]) -> List[Tuple[str, Any]]:
         """Enemy ships and hostile missiles in range, nearest first."""
         foes = self._enemies_in_range(ship, w)
         missiles = [
             ms for ms in self.missiles
-            if self._missile_owner(ms) != ship.player_id
+            if self._missile_team(ms) != ship.team
             and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
         ]
         items: List[Tuple[str, Any]] = [(f.id, f) for f in foes] + [(f"m{ms.id}", ms) for ms in missiles]
@@ -671,9 +741,14 @@ class Game:
         """Target ids the ship is currently attacking: its locked ship target,
         multi-target extras (ships + missiles), or the missile it intercepts when idle."""
         w = WEAPONS[ship.weapon]
+        eff_range = w["range"]
+        if ship.weapon == "chain_ray":
+            if ship.chain_mode == "support":
+                return []  # support rays target nothing
+            eff_range = self._chain_ray_stats(ship)[1]
         targets: List[str] = []
         tgt = self.ships.get(ship.target_id) if ship.target_id else None
-        if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+        if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= eff_range:
             targets.append(tgt.id)
         if w["max_targets"] > 1:
             for tid, _obj in self._multi_targets(ship, w):
@@ -684,13 +759,14 @@ class Game:
             # single-target weapon with no ship target: intercept the nearest missile
             hostile = [
                 ms for ms in self.missiles
-                if self._missile_owner(ms) != ship.player_id
-                and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
+                if self._missile_team(ms) != ship.team
+                and _dist(ship.x, ship.y, ms.x, ms.y) <= eff_range
             ]
             if hostile:
                 ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
                 targets.append(f"m{ms.id}")
         return targets
+
 
     def _apply_target_damage(self, ship: Ship, target: Any, dmg: float) -> None:
         if isinstance(target, Missile):
@@ -795,7 +871,7 @@ class Game:
                     cfg = SHIELDS[ship.shield]
                     foes = [
                         s for s in self.ships.values()
-                        if s.alive and s.player_id != ship.player_id
+                        if s.alive and s.team != ship.team
                         and _dist(ship.x, ship.y, s.x, s.y) <= cfg["impulse_range"]
                     ]
                     dmg = cfg["impulse_dps"] * dt
@@ -803,7 +879,7 @@ class Game:
                         self._apply_damage(f, dmg)
                     # the impulse aura also damages hostile missiles in range
                     for ms in list(self.missiles):
-                        if (self._missile_owner(ms) != ship.player_id
+                        if (self._missile_team(ms) != ship.team
                                 and _dist(ship.x, ship.y, ms.x, ms.y) <= cfg["impulse_range"]):
                             ms.hp -= dmg
                             if ms.hp <= 0:
@@ -838,6 +914,16 @@ class Game:
         if ship.shield == "impulse":
             ship.shield_impulse_ticks = round(cfg["impulse_seconds"] / TICK_DT)
             ship.speed_mult = cfg.get("speed_boost", 1.0)
+        return True
+
+    def toggle_chain_mode(self, ship_id: str) -> bool:
+        """Flip a chain ray between attack and support mode."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.weapon != "chain_ray":
+            return False
+        ship.chain_mode = "support" if ship.chain_mode == "attack" else "attack"
+        ship.target_id = None
+        ship.switch_ticks = 0
         return True
 
     def _resolve_deaths(self) -> None:
@@ -950,6 +1036,9 @@ class Game:
                 "shield_regen_ticks": round(s.shield_regen_ticks * TICK_DT, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
+                "chain_mode": s.chain_mode,
+                "chain_links": s.chain_links,
+                "chain_linked_to": s.chain_linked_to,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })

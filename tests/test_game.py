@@ -1004,5 +1004,139 @@ class WinConditionTest(unittest.TestCase):
         self.assertFalse(any(r["alive"] for r in g.ranking))
 
 
+class ChainRayTest(unittest.TestCase):
+    def test_chain_ray_damage_interval_and_value(self):
+        g = make_game(["chain_ray", "chain_ray"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, b = g.ships["1"], g.ships["2"]
+        for _ in range(4):  # 0.2s at 20Hz = one beam tick
+            g.update()
+        self.assertAlmostEqual(a.hp, game.SHIP_HP - 630 * 0.2, places=1)
+        self.assertAlmostEqual(b.hp, game.SHIP_HP - 630 * 0.2, places=1)
+
+    def test_chain_ray_range_boundary(self):
+        g = make_game(["chain_ray", "battery"], positions=[(0.0, 0.0), (160.0, 0.0)])
+        for _ in range(4):
+            g.update()
+        self.assertLess(g.ships["2"].hp, game.SHIP_HP)  # 160 AU is inside range
+        g2 = make_game(["chain_ray", "battery"], positions=[(0.0, 0.0), (161.0, 0.0)])
+        for _ in range(20):
+            g2.update()
+        self.assertEqual(g2.ships["2"].hp, game.SHIP_HP)  # 161 AU is outside range
+
+    def test_chain_ray_three_second_target_switch_delay(self):
+        g = make_game(["chain_ray", "battery", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (120.0, 0.0)])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        for _ in range(4):  # a fires at b once
+            g.update()
+        self.assertLess(b.hp, game.SHIP_HP)
+        c_hp_before = c.hp
+        b.hp = -1.0
+        for _ in range(60):  # 3s switch window: no shots at c
+            g.update()
+        self.assertEqual(c.hp, c_hp_before)
+        for _ in range(5):  # after the switch window, c takes a beam tick
+            g.update()
+        self.assertLess(c.hp, c_hp_before)
+
+    def test_chain_ray_support_boosts_damage(self):
+        g = make_game(["chain_ray", "chain_ray", "battery"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (140.0, 0.0)])
+        a, s1, e = g.ships["1"], g.ships["2"], g.ships["3"]
+        a.team = 1
+        s1.team = 1
+        g.toggle_chain_mode("2")  # s1 -> support
+        for _ in range(4):
+            g.update()
+        self.assertEqual(a.chain_links, 1)
+        self.assertEqual(s1.chain_linked_to, "1")
+        self.assertIsNone(s1.target_id)
+        # e takes only a's boosted shot: 630 * 1.2 * 0.2
+        self.assertAlmostEqual(e.hp, game.SHIP_HP - 630 * 1.2 * 0.2, places=1)
+
+    def test_chain_ray_two_supports_cap(self):
+        g = make_game(["chain_ray", "chain_ray", "chain_ray", "chain_ray", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (-50.0, 0.0), (100.0, 0.0), (150.0, 0.0)])
+        a, s1, s2, s3, e = (g.ships[str(i)] for i in range(1, 6))
+        for s in (a, s1, s2, s3):
+            s.team = 1
+        g.toggle_chain_mode("2")
+        g.toggle_chain_mode("3")
+        g.toggle_chain_mode("4")
+        for _ in range(4):
+            g.update()
+        self.assertEqual(a.chain_links, 2)
+        self.assertEqual(s1.chain_linked_to, "1")
+        self.assertEqual(s2.chain_linked_to, "1")
+        self.assertIsNone(s3.chain_linked_to)
+        # a deals 630 * 1.4 * 0.2 per beam tick
+        self.assertAlmostEqual(e.hp, game.SHIP_HP - 630 * 1.4 * 0.2, places=1)
+
+    def test_chain_ray_link_range_boundary(self):
+        g = make_game(["chain_ray", "chain_ray"], positions=[(0.0, 0.0), (361.0, 0.0)])
+        a, s1 = g.ships["1"], g.ships["2"]
+        a.team = s1.team = 1
+        g.toggle_chain_mode("2")
+        for _ in range(2):
+            g.update()
+        self.assertEqual(a.chain_links, 0)
+        self.assertIsNone(s1.chain_linked_to)
+
+        g2 = make_game(["chain_ray", "chain_ray"], positions=[(0.0, 0.0), (360.0, 0.0)])
+        a2, s2 = g2.ships["1"], g2.ships["2"]
+        a2.team = s2.team = 1
+        g2.toggle_chain_mode("2")
+        for _ in range(2):
+            g2.update()
+        self.assertEqual(a2.chain_links, 1)
+        self.assertEqual(s2.chain_linked_to, "1")
+
+    def test_chain_ray_ffa_has_no_links(self):
+        g = make_game(["chain_ray", "chain_ray"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        g.toggle_chain_mode("2")
+        for _ in range(2):
+            g.update()
+        self.assertEqual(g.ships["1"].chain_links, 0)
+        self.assertIsNone(g.ships["2"].chain_linked_to)
+
+    def test_chain_ray_support_mode_targets_nothing(self):
+        g = make_game(["chain_ray", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        self.assertTrue(g.toggle_chain_mode("1"))
+        self.assertEqual(g.ships["1"].chain_mode, "support")
+        self.assertEqual(g._current_targets(g.ships["1"]), [])
+        self.assertFalse(g.toggle_chain_mode("2"))  # non-chain-ray cannot toggle
+        self.assertTrue(g.toggle_chain_mode("1"))
+        self.assertEqual(g.ships["1"].chain_mode, "attack")
+
+    def test_chain_ray_idle_intercepts_missile_with_boosted_range(self):
+        g = make_game(["chain_ray", "chain_ray", "rocket_launcher"],
+                      positions=[(0.0, 0.0), (100.0, 0.0), (500.0, 0.0)])
+        a, s1 = g.ships["1"], g.ships["2"]
+        a.team = s1.team = 1
+        g.toggle_chain_mode("2")
+        g.missiles.append(game.Missile(
+            id=1, from_id="3", x=190.0, y=0.0, dest_x=0.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=1000.0, max_hp=1000.0))
+        g.update()
+        self.assertEqual(a.chain_links, 1)  # range boosted to 192 AU
+        ms = g.missiles[0]
+        self.assertAlmostEqual(ms.hp, 1000.0 - 630 * 1.2 * 0.2, places=1)
+        self.assertTrue(any(ev.get("to") == "m1" for ev in g.events))
+
+    def test_chain_ray_snapshot_fields(self):
+        g = make_game(["chain_ray", "chain_ray"], positions=[(0.0, 0.0), (100.0, 0.0)])
+        a, s1 = g.ships["1"], g.ships["2"]
+        a.team = s1.team = 1
+        g.toggle_chain_mode("2")
+        g.update()
+        snap = g.snapshot()
+        by_id = {sh["id"]: sh for sh in snap["ships"]}
+        self.assertEqual(by_id["1"]["chain_mode"], "attack")
+        self.assertEqual(by_id["1"]["chain_links"], 1)
+        self.assertEqual(by_id["2"]["chain_mode"], "support")
+        self.assertEqual(by_id["2"]["chain_linked_to"], "1")
+
+
 if __name__ == "__main__":
     unittest.main()
