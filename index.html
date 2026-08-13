@@ -86,14 +86,15 @@
     #shipTitle { font-size: 13px; font-weight: 700; color: #eaf2fb; letter-spacing: 1px; }
     #shipStatus { font-size: 12px; color: #9fd4f2; white-space: nowrap; margin-top: 2px; }
     .modIcon .sq.clickable { cursor: pointer; }
-    .modIcon .sq img { width: 28px; height: 28px; }
+    .modIcon .sq img { max-width: 30px; max-height: 30px; width: auto; height: auto; object-fit: contain; }
     .modIcon .st { font-size: 11px; color: #cfe4f5; margin-top: 3px; height: 15px; white-space: nowrap; }
     #dualBar {
-      width: 420px; height: 14px; border-radius: 7px;
-      display: flex; background: rgba(0,0,0,.45);
+      width: 420px; display: flex; flex-direction: column; gap: 4px;
     }
-    #hpSeg { height: 100%; background: #55d98a; border-radius: 7px 0 0 7px; position: relative; transition: width .12s; }
-    #shieldSeg { height: 100%; background: #4da3ff; border-radius: 0 7px 7px 0; }
+    #shieldTrack { height: 5px; border-radius: 3px; background: rgba(0,0,0,.45); overflow: hidden; }
+    #shieldSeg { height: 100%; background: #4da3ff; border-radius: 3px; transition: width .12s; }
+    #hpTrack { height: 12px; border-radius: 6px; background: rgba(0,0,0,.45); overflow: hidden; position: relative; }
+    #hpSeg { height: 100%; background: #55d98a; border-radius: 6px; position: relative; transition: width .12s; }
     #hpText {
       position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
       font-size: 11px; color: #fff; white-space: nowrap;
@@ -195,8 +196,8 @@
           <div id="shipStatus"></div>
         </div>
         <div id="dualBar">
-          <div id="hpSeg"><span id="hpText"></span></div>
-          <div id="shieldSeg"></div>
+          <div id="shieldTrack"><div id="shieldSeg"></div></div>
+          <div id="hpTrack"><div id="hpSeg"><span id="hpText"></span></div></div>
         </div>
       </div>
       <div id="confirmRow">

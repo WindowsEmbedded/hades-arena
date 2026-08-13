@@ -269,7 +269,11 @@ export class GameScreen {
   private shieldSeg: HTMLDivElement;
   private shieldStatusEl: HTMLSpanElement | null = null;
   private shieldSquareEl: HTMLDivElement | null = null;
-  private iconsBuilt = false;
+  private weaponStatusEl: HTMLSpanElement | null = null;
+  private iconsKey = '';
+  private inspected: { kind: 'ship'; id: string } | { kind: 'missile'; id: number } | null = null;
+  private pressPos: { x: number; y: number } | null = null;
+  private shipTitleEl: HTMLDivElement;
   private selHintEl: HTMLDivElement;
   private confirmRowEl: HTMLDivElement;
   private sailBtnEl: HTMLButtonElement;
@@ -313,6 +317,7 @@ export class GameScreen {
     this.yesBtnEl = doc.getElementById('yesBtn') as HTMLButtonElement;
     this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
     this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
+    this.shipTitleEl = doc.getElementById('shipTitle') as HTMLDivElement;
     this.hintEl = doc.getElementById('hint') as HTMLDivElement;
 
     this.sailBtnEl.addEventListener('click', () => {
@@ -468,6 +473,7 @@ export class GameScreen {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      this.pressPos = { x: e.clientX, y: e.clientY };
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
       if (this.selectMode === 'picking') {
@@ -515,16 +521,25 @@ export class GameScreen {
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       this.dragBelt = this.nearestBelt(wx, wy);
     });
-    const endDrag = (): void => {
+    const endDrag = (e: PointerEvent): void => {
+      const moved = this.pressPos
+        ? Math.hypot(e.clientX - this.pressPos.x, e.clientY - this.pressPos.y) >= 6
+        : true;
+      this.pressPos = null;
       if (this.panning) {
         this.panning = false;
         this.panStart = null;
+        if (!moved) this.selectTargetAt(e.clientX, e.clientY);
         return;
       }
       if (!this.dragging) return;
       this.dragging = false;
       const belt = this.dragBelt;
       this.dragBelt = null;
+      if (!moved) {
+        this.selectTargetAt(e.clientX, e.clientY);
+        return;
+      }
       if (!belt) return;
       const me = this.ships.get(this.myShipId);
       if (!me || !me.alive) return;
@@ -624,6 +639,55 @@ export class GameScreen {
     if (!me || me.waypoints.length <= 1) return;
     // remove the last appended waypoint (destination stays locked)
     this.sendCmd(me.waypoints.slice(0, -1));
+  }
+
+  private selectTargetAt(clientX: number, clientY: number): void {
+    if (this.selectMode !== 'off') return;
+    const [wx, wy] = this.toWorld(clientX, clientY);
+    const scale = this.transform.scale;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const dx = (wx - rs.cx) * scale;
+      const dy = (wy - rs.cy) * scale;
+      if (Math.hypot(dx, dy) <= SPRITE_W_PX / 2 + 8) {
+        this.inspected = rs.id === this.myShipId ? null : { kind: 'ship', id: rs.id };
+        this.updateHud();
+        return;
+      }
+    }
+    for (const ms of this.missiles) {
+      const dx = (wx - ms.x) * scale;
+      const dy = (wy - ms.y) * scale;
+      if (Math.hypot(dx, dy) <= 16) {
+        this.inspected = { kind: 'missile', id: ms.id };
+        this.updateHud();
+        return;
+      }
+    }
+    if (this.inspected) {
+      // clicked empty space: back to own ship HUD
+      this.inspected = null;
+      this.updateHud();
+    }
+  }
+
+  private resolveShown(): { kind: 'ship'; ship: RenderShip } | { kind: 'missile'; ms: MissileSnap } | null {
+    const inspected = this.inspected;
+    if (!inspected) return null;
+    if (inspected.kind === 'ship') {
+      const ship = this.ships.get(inspected.id);
+      if (!ship || !ship.alive) {
+        this.inspected = null;
+        return null;
+      }
+      return { kind: 'ship', ship };
+    }
+    const ms = this.missiles.find((m) => m.id === inspected.id);
+    if (!ms) {
+      this.inspected = null;
+      return null;
+    }
+    return { kind: 'missile', ms };
   }
 
   private updateSelHint(): void {
@@ -733,14 +797,20 @@ export class GameScreen {
     this.updateHud();
   }
 
-  private buildModuleIcons(): void {
-    const me = this.ships.get(this.myShipId);
-    if (!me) return;
-    this.iconsBuilt = true;
+  private buildModuleIcons(ship: RenderShip | null): void {
     const container = this.moduleIconsEl;
     container.replaceChildren();
-    const keys: string[] = [me.weapon];
-    if (me.shieldType && me.shieldType !== 'none') keys.push(me.shieldType);
+    this.shieldStatusEl = null;
+    this.shieldSquareEl = null;
+    this.weaponStatusEl = null;
+    if (!ship) {
+      this.moduleIconsEl.style.display = 'none';
+      return;
+    }
+    this.moduleIconsEl.style.display = 'flex';
+    const own = ship.id === this.myShipId;
+    const keys: string[] = [ship.weapon];
+    if (ship.shieldType && ship.shieldType !== 'none') keys.push(ship.shieldType);
     for (const key of keys) {
       const wrap = document.createElement('div');
       wrap.className = 'modIcon';
@@ -751,14 +821,18 @@ export class GameScreen {
       img.alt = key;
       sq.appendChild(img);
       wrap.appendChild(sq);
-      if (me.shieldType !== 'none' && key === me.shieldType) {
-        sq.classList.add('clickable');
-        sq.addEventListener('click', () => this.send({ type: 'activate_shield' }));
-        const st = document.createElement('span');
-        st.className = 'st';
-        wrap.appendChild(st);
+      const st = document.createElement('span');
+      st.className = 'st';
+      wrap.appendChild(st);
+      if (ship.shieldType !== 'none' && key === ship.shieldType) {
+        if (own) {
+          sq.classList.add('clickable');
+          sq.addEventListener('click', () => this.send({ type: 'activate_shield' }));
+        }
         this.shieldStatusEl = st;
         this.shieldSquareEl = sq;
+      } else if (key === ship.weapon) {
+        this.weaponStatusEl = st;
       }
       const isShield = key in SHIELDS && key !== 'none';
       container.appendChild(wrap);
@@ -769,9 +843,49 @@ export class GameScreen {
     }
   }
 
+  private shieldStatusText(ship: RenderShip, own: boolean): { ratio: number; text: string; dim: number } {
+    let shieldRatio = 0;
+    let shieldStatus = '';
+    let dim = 1;
+    if (ship.shieldType === 'alpha') {
+      if (ship.shieldPhase === 'active') {
+        shieldRatio = 1;
+        shieldStatus = own ? `无敌 ${ship.shieldTimer.toFixed(1)}s` : '无敌';
+      } else if (ship.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${ship.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
+    } else if (ship.shieldType === 'impulse') {
+      const strength = SHIELDS.impulse.strength || 6390;
+      if (ship.shieldPhase === 'impulse' || ship.shieldPhase === 'active') {
+        shieldRatio = Math.max(0, Math.min(1, ship.shieldHp / strength));
+        shieldStatus = ship.shieldPhase === 'impulse'
+          ? `脉冲 ${ship.shieldTimer.toFixed(1)}s`
+          : `激活 ${ship.shieldTimer.toFixed(1)}s`;
+      } else if (ship.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${ship.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
+    }
+    return { ratio: shieldRatio, text: shieldStatus, dim };
+  }
+
   private updateHud(): void {
     const me = this.ships.get(this.myShipId);
-    this.shipStatusEl.textContent = me ? this.shipStatusText(me) : '';
+    const shown = this.resolveShown();
+    // title + status of the shown target
+    if (shown?.kind === 'missile') {
+      this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
+      this.shipStatusEl.textContent = '飞向目标';
+    } else {
+      const ship = shown?.kind === 'ship' ? shown.ship : me;
+      this.shipTitleEl.textContent = ship && ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
+      this.shipStatusEl.textContent = ship ? this.shipStatusText(ship) : '';
+    }
     // top-right: shrink countdown + match time
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
@@ -782,50 +896,61 @@ export class GameScreen {
       countdown = `缩圈 ${txt}s`;
     }
     this.hudRight.innerHTML = `${countdown}<br><span style="opacity:.6;font-size:12px">${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span>`;
-    // bottom panel: dual bar (HP green + shield blue) + module icons
-    if (!me || !me.alive) {
+    // sail/confirm only apply to the own ship
+    const showingOwnShip = shown?.kind === 'ship'
+      ? shown.ship.id === this.myShipId
+      : !shown && !!me && me.alive;
+    this.sailBtnEl.style.visibility = showingOwnShip ? 'visible' : 'hidden';
+    this.confirmRowEl.style.display = this.selectMode === 'confirming' && showingOwnShip ? 'flex' : 'none';
+    // module icons follow the shown target (hidden for missiles)
+    const iconShip = shown?.kind === 'ship' ? shown.ship : (!shown ? (me || null) : null);
+    const iconsKey = iconShip ? `ship:${iconShip.id}` : 'none';
+    if (this.iconsKey !== iconsKey) {
+      this.iconsKey = iconsKey;
+      this.buildModuleIcons(iconShip);
+    }
+    if (shown?.kind === 'missile') {
+      const ms = shown.ms;
+      const ratio = ms.max_hp > 0 ? Math.max(0, Math.min(1, ms.hp / ms.max_hp)) : 0;
+      this.hpSeg.style.width = `${(ratio * 100).toFixed(1)}%`;
+      this.hpText.textContent = `${Math.ceil(ms.hp)}/${ms.max_hp}`;
+      this.shieldSeg.style.width = '0%';
+      if (this.weaponStatusEl) this.weaponStatusEl.textContent = '';
+      if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
+      if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '1';
+      return;
+    }
+    const ship = shown?.kind === 'ship' ? shown.ship : me;
+    if (!ship || !ship.alive) {
       this.hpSeg.style.width = '0%';
       this.shieldSeg.style.width = '0%';
       this.hpText.textContent = '';
+      if (this.weaponStatusEl) this.weaponStatusEl.textContent = '';
       if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
       if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '0.5';
       return;
     }
-    if (!this.iconsBuilt) this.buildModuleIcons();
-    const hpRatio = Math.max(0, Math.min(1, me.hp / me.maxHp));
+    const hpRatio = Math.max(0, Math.min(1, ship.hp / ship.maxHp));
     this.hpSeg.style.width = `${(hpRatio * 100).toFixed(1)}%`;
-    this.hpText.textContent = `${Math.ceil(me.hp)}/${me.maxHp}`;
-    let shieldRatio = 0;
-    let shieldStatus = '';
-    let dim = 1;
-    if (me.shieldType === 'alpha') {
-      if (me.shieldPhase === 'active') {
-        shieldRatio = 1;
-        shieldStatus = `激活 ${me.shieldTimer.toFixed(1)}s`;
-      } else if (me.shieldPhase === 'cooling') {
-        shieldStatus = `冷却 ${me.shieldTimer.toFixed(1)}s`;
-        dim = 0.4;
+    this.hpText.textContent = `${Math.ceil(ship.hp)}/${ship.maxHp}`;
+    const shield = this.shieldStatusText(ship, ship.id === this.myShipId);
+    this.shieldSeg.style.width = `${(shield.ratio * 100).toFixed(1)}%`;
+    if (this.weaponStatusEl) {
+      const w = WEAPONS[ship.weapon as WeaponKey];
+      if (ship.weapon === 'pulse' || ship.weapon === 'dart_launcher' || ship.weapon === 'rocket_launcher') {
+        const cd = ship.fireTicks * 0.05;
+        this.weaponStatusEl.textContent = cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
+      } else if (ship.weapon === 'laser' || ship.weapon === 'dual_laser') {
+        const ramp = w.ramp || [];
+        const rampTime = ship.weapon === 'laser' ? ship.laserRamp : Math.max(0, ...ship.dualRamps);
+        const stage = ramp.filter(([at]) => rampTime >= at).length;
+        this.weaponStatusEl.textContent = `升档 ${stage}/${ramp.length}`;
       } else {
-        shieldStatus = '可用（点击激活）';
-      }
-    } else if (me.shieldType === 'impulse') {
-      const strength = SHIELDS.impulse.strength || 6390;
-      if (me.shieldPhase === 'impulse' || me.shieldPhase === 'active') {
-        shieldRatio = Math.max(0, Math.min(1, me.shieldHp / strength));
-        shieldStatus = me.shieldPhase === 'impulse'
-          ? `脉冲 ${me.shieldTimer.toFixed(1)}s`
-          : `激活 ${me.shieldTimer.toFixed(1)}s`;
-      } else if (me.shieldPhase === 'cooling') {
-        shieldStatus = `冷却 ${me.shieldTimer.toFixed(1)}s`;
-        dim = 0.4;
-      } else {
-        shieldStatus = '可用（点击激活）';
+        this.weaponStatusEl.textContent = '';
       }
     }
-    const shieldWidth = Math.min(shieldRatio, Math.max(0, 1 - hpRatio)) * 100;
-    this.shieldSeg.style.width = `${shieldWidth.toFixed(1)}%`;
-    if (this.shieldStatusEl) this.shieldStatusEl.textContent = shieldStatus;
-    if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(dim);
+    if (this.shieldStatusEl) this.shieldStatusEl.textContent = shield.text;
+    if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(shield.dim);
   }
 
   showGameOver(ranking: RankingRow[]): void {
@@ -982,8 +1107,6 @@ export class GameScreen {
   }
 
   private drawRanges(): void {
-    // weapon attack ranges are part of the F1 detailed info overlay
-    if (!this.detailMode) return;
     const ctx = this.ctx;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
