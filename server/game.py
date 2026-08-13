@@ -887,6 +887,8 @@ class Game:
         if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
                 or ship.teleport_phase == "prep"):
             ship.speed = 0.0
+            if ship.teleport_phase == "prep":
+                ship.heading = math.pi / 4.0  # rest orientation while charging
             return  # disabled/immobilized or charging the teleport
         if ship.waypoints:
             tx, ty = ship.waypoints[0]

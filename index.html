@@ -99,11 +99,13 @@
     #shieldSeg { height: 100%; background: #4da3ff; border-radius: 3px; transition: width .12s; }
     #hpTrack { height: 12px; border-radius: 6px; background: rgba(0,0,0,.45); overflow: hidden; position: relative; }
     #hpSeg { height: 100%; background: #55d98a; border-radius: 6px; position: relative; transition: width .12s; }
-    #hpText {
-      position: absolute; left: 50%; top: 50%; transform: translate(-50%,-50%);
-      font-size: 11px; color: #fff; white-space: nowrap;
-      text-shadow: 0 1px 2px rgba(0,0,0,.8); pointer-events: none;
+    #hpTextBlack, #hpTextWhite {
+      position: absolute; left: 0; top: 50%; transform: translateY(-50%);
+      width: 100%; text-align: center; font-size: 11px; white-space: nowrap;
+      pointer-events: none;
     }
+    #hpTextBlack { color: #000; z-index: 2; }
+    #hpTextWhite { color: #fff; z-index: 1; }
     #confirmRow {
       display: none; align-items: center; gap: 8px;
       background: rgba(27,40,48,.94); border: 1px solid #3d6f8f; border-radius: 10px;
@@ -226,7 +228,7 @@
         </div>
         <div id="dualBar">
           <div id="shieldTrack"><div id="shieldSeg"></div></div>
-          <div id="hpTrack"><div id="hpSeg"><span id="hpText"></span></div></div>
+          <div id="hpTrack"><div id="hpSeg"></div><span id="hpTextBlack"></span><span id="hpTextWhite"></span></div>
         </div>
       </div>
       <div id="confirmRow">

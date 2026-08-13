@@ -2011,6 +2011,16 @@ class CombatModuleTest(unittest.TestCase):
             g.update()
         self.assertAlmostEqual(a.x, 0.0, places=1)  # completely stationary during prep
 
+    def test_teleport_prep_faces_45(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["teleport"], []])
+        a = g.ships["1"]
+        a.heading = 1.0
+        g.activate_module("1", "teleport")
+        g.set_teleport_target("1", 100.0, 0.0)
+        g.update()
+        self.assertAlmostEqual(a.heading, math.pi / 4.0, places=3)  # rest orientation
+
     def test_teleport_cancel_returns_to_ready(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
                                   [["teleport"], []])

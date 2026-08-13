@@ -303,7 +303,8 @@ export class GameScreen {
   private hudRight: HTMLDivElement;
   private moduleIconsEl: HTMLDivElement;
   private hpSeg: HTMLDivElement;
-  private hpText: HTMLSpanElement;
+  private hpTextBlack: HTMLSpanElement;
+  private hpTextWhite: HTMLSpanElement;
   private shieldSeg: HTMLDivElement;
   private shieldStatusEl: HTMLSpanElement | null = null;
   private shieldSquareEl: HTMLDivElement | null = null;
@@ -362,7 +363,8 @@ export class GameScreen {
     this.hudRight = doc.getElementById('hudRight') as HTMLDivElement;
     this.moduleIconsEl = doc.getElementById('moduleIcons') as HTMLDivElement;
     this.hpSeg = doc.getElementById('hpSeg') as HTMLDivElement;
-    this.hpText = doc.getElementById('hpText') as HTMLSpanElement;
+    this.hpTextBlack = doc.getElementById('hpTextBlack') as HTMLSpanElement;
+    this.hpTextWhite = doc.getElementById('hpTextWhite') as HTMLSpanElement;
     this.shieldSeg = doc.getElementById('shieldSeg') as HTMLDivElement;
     this.selHintEl = doc.getElementById('selHint') as HTMLDivElement;
     this.confirmRowEl = doc.getElementById('confirmRow') as HTMLDivElement;
@@ -756,6 +758,14 @@ export class GameScreen {
     this.send({ type: 'activate_module', module: 'teleport' });
     this.teleportPicking = true;
     this.updateSelHint();
+  }
+
+  private setHpText(txt: string, ratio: number): void {
+    const pct = Math.max(0, Math.min(1, ratio)) * 100;
+    this.hpTextBlack.textContent = txt;
+    this.hpTextWhite.textContent = txt;
+    this.hpTextBlack.style.clipPath = `inset(0 ${(100 - pct).toFixed(2)}% 0 0)`;
+    this.hpTextWhite.style.clipPath = `inset(0 0 0 ${pct.toFixed(2)}%)`;
   }
 
   private shipStatusText(me: RenderShip): string {
@@ -1209,13 +1219,13 @@ export class GameScreen {
     } else {
       const ship = shown.ship;
       this.shipTitleEl.textContent = ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
-      const ownPrep = ship.id === this.myShipId && ship.teleportPhase === 'prep';
+      const shownPrep = ship.teleportPhase === 'prep';
       this.shipStatusEl.textContent = ship.empTicks > 0
         ? `已瘫痪 ${(ship.empTicks * 0.05).toFixed(1)}s`
-        : ownPrep
+        : shownPrep
           ? '正在激活瞬间传送'
           : this.shipStatusText(ship);
-      if (ownPrep) {
+      if (shownPrep) {
         const left = Math.max(0, ship.teleportTicks); // snapshot already sends seconds
         const total = COMBAT_MODULES.teleport.prep || 5;
         this.tpFillEl.style.width = `${Math.max(0, Math.min(100, left / total * 100)).toFixed(1)}%`;
@@ -1243,7 +1253,7 @@ export class GameScreen {
       const ms = shown.ms;
       const ratio = ms.max_hp > 0 ? Math.max(0, Math.min(1, ms.hp / ms.max_hp)) : 0;
       this.hpSeg.style.width = `${(ratio * 100).toFixed(1)}%`;
-      this.hpText.textContent = `${Math.ceil(ms.hp)}/${ms.max_hp}`;
+      this.setHpText(`${Math.ceil(ms.hp)}/${ms.max_hp}`, ms.max_hp > 0 ? ms.hp / ms.max_hp : 0);
       this.shieldSeg.style.width = '0%';
       if (this.weaponStatusEl) this.weaponStatusEl.textContent = '';
       if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
@@ -1253,7 +1263,7 @@ export class GameScreen {
     const ship = shown.ship;
     const hpRatio = Math.max(0, Math.min(1, ship.hp / ship.maxHp));
     this.hpSeg.style.width = `${(hpRatio * 100).toFixed(1)}%`;
-    this.hpText.textContent = `${Math.ceil(ship.hp)}/${ship.maxHp}`;
+    this.setHpText(`${Math.ceil(ship.hp)}/${ship.maxHp}`, ship.maxHp > 0 ? ship.hp / ship.maxHp : 0);
     const shield = this.shieldStatusText(ship, ship.id === this.myShipId);
     this.shieldSeg.style.width = `${(shield.ratio * 100).toFixed(1)}%`;
     if (this.weaponStatusEl) {
