@@ -688,6 +688,65 @@ class RegenShieldTest(unittest.TestCase):
         self.assertGreater(a.shield_hp, 0.0)        # regen proceeded without interruption
 
 
+class OmegaShieldTest(unittest.TestCase):
+    def make_omega_game(self):
+        return make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                         shields=["omega", "none"])
+
+    def test_omega_shield_activation(self):
+        g = self.make_omega_game()
+        a = g.ships["1"]
+        self.assertEqual(a.shield_phase, "ready")
+        self.assertTrue(g.activate_shield("1"))
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.shield_hp, 11000.0)
+        self.assertEqual(a.shield_ticks, round(45.0 / game.TICK_DT))
+        self.assertEqual(a.shield_cd_ticks, round(60.0 / game.TICK_DT))
+
+    def test_omega_shield_absorbs_damage(self):
+        g = self.make_omega_game()
+        a = g.ships["1"]
+        g.activate_shield("1")
+        g._apply_damage(a, 5000.0)
+        self.assertEqual(a.hp, 10000.0)                     # hull untouched
+        self.assertAlmostEqual(a.shield_hp, 6000.0, places=1)
+        self.assertEqual(a.shield_phase, "active")
+
+    def test_omega_shield_breaks_when_depleted(self):
+        g = self.make_omega_game()
+        a = g.ships["1"]
+        g.activate_shield("1")
+        g._apply_damage(a, 11000.0)
+        self.assertEqual(a.shield_hp, 0.0)
+        self.assertEqual(a.shield_phase, "cooling")
+        g._apply_damage(a, 500.0)
+        self.assertAlmostEqual(a.hp, 10000.0 - 500.0, places=1)  # overflow hits the hull
+
+    def test_omega_shield_expires_after_duration(self):
+        g = self.make_omega_game()
+        a = g.ships["1"]
+        g.activate_shield("1")
+        for _ in range(round(45.0 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(a.shield_phase, "cooling")
+
+    def test_omega_shield_cd_from_activation(self):
+        g = self.make_omega_game()
+        a = g.ships["1"]
+        g.activate_shield("1")
+        for _ in range(round(20.0 / game.TICK_DT)):  # 20s after activation
+            g.update()
+        self.assertEqual(a.shield_phase, "active")   # still inside the 45s duration
+        self.assertAlmostEqual(a.shield_cd_ticks * game.TICK_DT, 40.0, places=1)
+        for _ in range(round(25.0 / game.TICK_DT)):  # reach 45s: duration ends
+            g.update()
+        self.assertEqual(a.shield_phase, "cooling")
+        for _ in range(round(15.0 / game.TICK_DT)):  # 60s total: ready again
+            g.update()
+        self.assertEqual(a.shield_phase, "ready")
+        self.assertTrue(g.activate_shield("1"))
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles

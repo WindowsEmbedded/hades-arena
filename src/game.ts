@@ -906,6 +906,17 @@ export class GameScreen {
       } else {
         shieldStatus = own ? '可用（点击激活）' : '可用';
       }
+    } else if (ship.shieldType === 'omega') {
+      const strength = SHIELDS.omega.strength || 11000;
+      if (ship.shieldPhase === 'active') {
+        shieldRatio = Math.max(0, Math.min(1, ship.shieldHp / strength));
+        shieldStatus = own ? `激活 ${ship.shieldTimer.toFixed(1)}s` : '激活';
+      } else if (ship.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${ship.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
     }
     return { ratio: shieldRatio, text: shieldStatus, dim };
   }
@@ -1469,43 +1480,62 @@ export class GameScreen {
       ctx.stroke();
 
       // shield visual while active
-      if ((rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse') && this.shieldSprite) {
-        const sd = 76;
-        ctx.save();
-        ctx.globalAlpha = 0.9;
-        ctx.drawImage(this.shieldSprite, x - sd / 2, y - sd / 2, sd, sd);
-        ctx.restore();
-        // regen shield: two very bright thick arcs on both sides, fading with shield amount
-        if (rs.shieldType === 'regen') {
-          const strength = SHIELDS.regen.strength || 11000;
-          const ratio = Math.max(0, Math.min(1, rs.shieldHp / strength));
-          ctx.strokeStyle = `rgba(255,255,255,${(0.95 * ratio).toFixed(3)})`;
-          ctx.lineWidth = 7;
-          ctx.lineCap = 'round';
-          ctx.shadowColor = `rgba(160,235,255,${(0.9 * ratio).toFixed(3)})`;
-          ctx.shadowBlur = 12;
-          for (const a0 of [0, Math.PI]) {
-            ctx.beginPath();
-            ctx.arc(x, y, 36, a0 - Math.PI * 0.22, a0 + Math.PI * 0.22);
-            ctx.stroke();
+      if (rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse') {
+        if (rs.shieldType === 'omega') {
+          // omega shield: deep blue circle wrapping the ship
+          const r = 40;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(11,42,110,0.30)';
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(24,80,190,0.35)';
+          ctx.lineWidth = 8;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(32,96,220,0.95)';
+          ctx.lineWidth = 3.5;
+          ctx.beginPath();
+          ctx.arc(x, y, r, 0, Math.PI * 2);
+          ctx.stroke();
+        } else if (this.shieldSprite) {
+          const sd = 76;
+          ctx.save();
+          ctx.globalAlpha = 0.9;
+          ctx.drawImage(this.shieldSprite, x - sd / 2, y - sd / 2, sd, sd);
+          ctx.restore();
+          // regen shield: two very bright thick arcs on both sides, fading with shield amount
+          if (rs.shieldType === 'regen') {
+            const strength = SHIELDS.regen.strength || 11000;
+            const ratio = Math.max(0, Math.min(1, rs.shieldHp / strength));
+            ctx.strokeStyle = `rgba(255,255,255,${(0.95 * ratio).toFixed(3)})`;
+            ctx.lineWidth = 7;
+            ctx.lineCap = 'round';
+            ctx.shadowColor = `rgba(160,235,255,${(0.9 * ratio).toFixed(3)})`;
+            ctx.shadowBlur = 12;
+            for (const a0 of [0, Math.PI]) {
+              ctx.beginPath();
+              ctx.arc(x, y, 36, a0 - Math.PI * 0.22, a0 + Math.PI * 0.22);
+              ctx.stroke();
+            }
+            ctx.shadowBlur = 0;
+            ctx.lineCap = 'butt';
           }
-          ctx.shadowBlur = 0;
-          ctx.lineCap = 'butt';
-        }
-        // impulse shield: two blue arcs jumping to random positions
-        if (rs.shieldType === 'impulse') {
-          const tq = Math.floor(this.serverT / 0.4);
-          const a1 = ((tq * 137.508) % 360) * Math.PI / 180;
-          const a2 = ((tq * 97.3) % 360) * Math.PI / 180;
-          ctx.strokeStyle = '#80D8FB';
-          ctx.lineWidth = 3;
-          ctx.lineCap = 'round';
-          for (const a0 of [a1, a2]) {
-            ctx.beginPath();
-            ctx.arc(x, y, 36, a0, a0 + Math.PI * 0.55);
-            ctx.stroke();
+          // impulse shield: two blue arcs jumping to random positions
+          if (rs.shieldType === 'impulse') {
+            const tq = Math.floor(this.serverT / 0.4);
+            const a1 = ((tq * 137.508) % 360) * Math.PI / 180;
+            const a2 = ((tq * 97.3) % 360) * Math.PI / 180;
+            ctx.strokeStyle = '#80D8FB';
+            ctx.lineWidth = 3;
+            ctx.lineCap = 'round';
+            for (const a0 of [a1, a2]) {
+              ctx.beginPath();
+              ctx.arc(x, y, 36, a0, a0 + Math.PI * 0.55);
+              ctx.stroke();
+            }
+            ctx.lineCap = 'butt';
           }
-          ctx.lineCap = 'butt';
         }
       }
 

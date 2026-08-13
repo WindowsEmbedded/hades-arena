@@ -108,6 +108,12 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
         "regen_delay": 6.0,    # ShieldRegenDelay
         "time_to_full": 48.0,  # TimeToFullyRegen
     },
+    "omega": {
+        "label": "奥米加护盾",
+        "duration": 45.0,   # EffectDurationx10BS 450 / 10
+        "recharge": 60.0,   # ActivationDelayBLS 60 (CD counts from activation)
+        "strength": 11000.0,  # ShieldStrengthPvP lv15
+    },
 }
 
 PLAYER_COLORS = [
