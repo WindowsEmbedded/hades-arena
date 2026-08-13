@@ -566,9 +566,11 @@ class Game:
             return  # waiting between patrol legs
         rng = self._rng or random
         ship.cerberus_pause_ticks = rng.randint(160, 300)  # 8-15s
-        bounds = map_bounds()
-        ship.waypoints = [(rng.uniform(bounds["min_x"], bounds["max_x"]),
-                           rng.uniform(bounds["min_y"], bounds["max_y"]))]
+        belts = [b for b in self.belts if not b.get("hidden")]
+        if not belts:
+            return
+        b = rng.choice(belts)
+        ship.waypoints = [(b["x"], b["y"])]
 
     def _clamp_to_home(self, ship: Ship, goal: Tuple[float, float]) -> Tuple[float, float]:
         """Sentinel/Guardian/Colossus never leave their home sector."""

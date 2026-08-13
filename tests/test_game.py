@@ -1711,9 +1711,13 @@ class CerberusTest(unittest.TestCase):
         g._add_cerberus("interceptor", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 0.0, 0.0
+        g.update()
+        self.assertTrue(c.cerberus_awake)
+        self.assertTrue(c.waypoints)  # picked a patrol target
+        wx, wy = c.waypoints[0]
+        self.assertTrue(any(math.hypot(wx - b["x"], wy - b["y"]) < 0.01 for b in g.belts))
         for _ in range(60):  # no player in its home sector, but it still patrols
             g.update()
-        self.assertTrue(c.cerberus_awake)
         self.assertGreater(math.hypot(c.x, c.y), 0.0)  # sailed somewhere
 
     def test_cerberus_finishes_sail_after_player_leaves(self):
