@@ -853,6 +853,8 @@ class Game:
                 ship.fortify_cd_ticks -= 1
             if ship.teleport_cd_ticks > 0:
                 ship.teleport_cd_ticks -= 1
+            if ship.teleport_phase == "cooldown" and ship.teleport_cd_ticks <= 0:
+                ship.teleport_phase = "ready"
             if ship.teleport_phase == "prep":
                 ship.teleport_ticks -= 1
                 if ship.teleport_ticks <= 0:
@@ -1444,22 +1446,34 @@ class Game:
         if module == "teleport":
             if ship.teleport_phase != "ready":
                 return False
-            ship.teleport_phase = "prep"
-            ship.teleport_ticks = round(cfg["prep"] / TICK_DT)
-            ship.teleport_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.teleport_phase = "picking"  # choose a belt first; no prep/cd yet
             ship.teleport_target = None
-            ship.waypoints = []  # the old route becomes invalid
-            ship.speed = 0.0
             return True
         return False
 
     def set_teleport_target(self, ship_id: str, x: float, y: float) -> bool:
         ship = self.ships.get(ship_id)
-        if ship is None or not ship.alive or ship.teleport_phase != "prep":
+        if ship is None or not ship.alive or ship.teleport_phase != "picking":
             return False
         if _dist(ship.x, ship.y, x, y) > COMBAT_MODULES["teleport"]["range"]:
             return False
+        ship.teleport_phase = "prep"
+        ship.teleport_ticks = round(COMBAT_MODULES["teleport"]["prep"] / TICK_DT)
+        ship.teleport_cd_ticks = round(COMBAT_MODULES["teleport"]["recharge"] / TICK_DT)
         ship.teleport_target = (x, y)
+        ship.waypoints = []  # the old route becomes invalid
+        ship.speed = 0.0
+        return True
+
+    def cancel_teleport(self, ship_id: str) -> bool:
+        """Cancel picking/prep without consuming the cooldown."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.teleport_phase not in ("picking", "prep"):
+            return False
+        ship.teleport_phase = "ready"
+        ship.teleport_ticks = 0
+        ship.teleport_cd_ticks = 0
+        ship.teleport_target = None
         return True
 
     def activate_shield(self, ship_id: str) -> bool:

@@ -741,6 +741,7 @@ export class GameScreen {
       return ship.fortifyCd > 0 ? `CD ${ship.fortifyCd.toFixed(1)}s` : '可用';
     }
     if (key === 'teleport') {
+      if (ship.teleportPhase === 'picking') return '选点中';
       if (ship.teleportPhase === 'prep') return `准备 ${ship.teleportTicks.toFixed(1)}s`;
       if (ship.teleportPhase === 'cooldown') return `CD ${ship.teleportCd.toFixed(1)}s`;
       return '可用';
@@ -793,7 +794,13 @@ export class GameScreen {
   private handleF3OrEsc(): void {
     if (this.teleportPicking) {
       this.teleportPicking = false;
+      this.send({ type: 'cancel_teleport' });
       this.updateSelHint();
+      return;
+    }
+    const meEsc = this.ships.get(this.myShipId);
+    if (meEsc && meEsc.alive && meEsc.teleportPhase === 'prep') {
+      this.send({ type: 'cancel_teleport' });
       return;
     }
     if (this.selectMode !== 'off') {

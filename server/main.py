@@ -151,6 +151,8 @@ async def game_loop() -> None:
                                              float(msg.get("y", 0.0)))
                     except (TypeError, ValueError):
                         pass
+                elif msg.get("type") == "cancel_teleport" and player.ship_id:
+                    g.cancel_teleport(player.ship_id)
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -260,7 +262,7 @@ async def handler(ws) -> None:
                         player.combat_modules = modules
                         await broadcast_lobby()
             elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
-                           "activate_module", "set_teleport_target"):
+                           "activate_module", "set_teleport_target", "cancel_teleport"):
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))

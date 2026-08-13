@@ -1979,15 +1979,21 @@ class CombatModuleTest(unittest.TestCase):
                                   [["teleport"], []])
         a = g.ships["1"]
         self.assertTrue(g.activate_module("1", "teleport"))
-        self.assertEqual(a.teleport_phase, "prep")
-        self.assertEqual(a.teleport_cd_ticks, round(30.0 / game.TICK_DT))
+        self.assertEqual(a.teleport_phase, "picking")  # no cooldown while picking
+        self.assertEqual(a.teleport_cd_ticks, 0)
         self.assertFalse(g.set_teleport_target("1", 2000.0, 0.0))  # beyond radius
         self.assertTrue(g.set_teleport_target("1", 500.0, 0.0))
+        self.assertEqual(a.teleport_phase, "prep")  # prep + cooldown start at confirm
+        self.assertEqual(a.teleport_cd_ticks, round(30.0 / game.TICK_DT))
         for _ in range(round(5.0 / game.TICK_DT) + 2):
             g.update()
         self.assertEqual(a.teleport_phase, "cooldown")
         self.assertAlmostEqual(a.x, 500.0, places=1)
         self.assertIsNotNone(a.parked_at)
+        # once the cooldown expires the module returns to ready
+        for _ in range(round(30.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.teleport_phase, "ready")
 
     def test_teleport_prep_immobilizes_and_cancels_route(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
@@ -1995,20 +2001,31 @@ class CombatModuleTest(unittest.TestCase):
         a = g.ships["1"]
         a.waypoints = [(200.0, 0.0)]
         g.activate_module("1", "teleport")
-        self.assertEqual(a.waypoints, [])  # the old route becomes invalid
+        self.assertEqual(a.teleport_phase, "picking")
+        self.assertEqual(a.waypoints, [(200.0, 0.0)])  # route kept while picking
+        g.set_teleport_target("1", 100.0, 0.0)
+        self.assertEqual(a.teleport_phase, "prep")
+        self.assertEqual(a.waypoints, [])  # the old route becomes invalid at prep
         a.waypoints = [(100.0, 0.0)]
         for _ in range(10):
             g.update()
         self.assertAlmostEqual(a.x, 0.0, places=1)  # completely stationary during prep
 
-    def test_teleport_fails_without_target(self):
+    def test_teleport_cancel_returns_to_ready(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
                                   [["teleport"], []])
         a = g.ships["1"]
         g.activate_module("1", "teleport")
-        for _ in range(round(5.0 / game.TICK_DT) + 2):
-            g.update()
-        self.assertEqual(a.teleport_phase, "cooldown")
+        self.assertEqual(a.teleport_phase, "picking")
+        self.assertTrue(g.cancel_teleport("1"))
+        self.assertEqual(a.teleport_phase, "ready")
+        self.assertEqual(a.teleport_cd_ticks, 0)  # no cooldown consumed
+        self.assertTrue(g.activate_module("1", "teleport"))  # can re-activate immediately
+        g.set_teleport_target("1", 100.0, 0.0)
+        self.assertEqual(a.teleport_phase, "prep")
+        self.assertTrue(g.cancel_teleport("1"))  # cancel during prep also frees it
+        self.assertEqual(a.teleport_phase, "ready")
+        self.assertEqual(a.teleport_cd_ticks, 0)
         self.assertAlmostEqual(a.x, 0.0, places=1)
 
     def test_fortify_boosts_missile_damage(self):
