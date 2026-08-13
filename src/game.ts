@@ -616,7 +616,8 @@ export class GameScreen {
     };
     if (me.waypoints.length > 0) {
       const last = me.waypoints[me.waypoints.length - 1];
-      return hasVisibleBelt(last[0], last[1]) ? '移动至小行星带' : '真空区';
+      const base = hasVisibleBelt(last[0], last[1]) ? '移动至小行星带' : '真空区';
+      return `${base} · 剩余 ${this.travelTimeLeft(me).toFixed(1)}s`;
     }
     const near = this.nearestBelt(me.cx, me.cy);
     if (near) {
@@ -625,6 +626,14 @@ export class GameScreen {
       if (dx * dx + dy * dy <= 50 * 50) return '泊靠在小行星带';
     }
     return '真空区';
+  }
+
+  private travelTimeLeft(me: RenderShip): number {
+    let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;
+    for (let i = 1; i < me.waypoints.length; i++) {
+      remain += Math.hypot(me.waypoints[i][0] - me.waypoints[i - 1][0], me.waypoints[i][1] - me.waypoints[i - 1][1]) / SHIP.speed;
+    }
+    return remain;
   }
 
   private handleF3OrEsc(): void {
@@ -1372,6 +1381,7 @@ export class GameScreen {
   private drawShips(): void {
     const ctx = this.ctx;
     const scale = this.transform.scale;
+    const selectedId = this.inspected?.kind === 'ship' ? this.inspected.id : this.myShipId;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
       const x = this.toScreenX(rs.cx);
@@ -1387,6 +1397,19 @@ export class GameScreen {
         ctx.translate(x, y);
         ctx.rotate(Math.PI / 2 - rs.heading + SPRITE_TILT_RAD); // sprite nose points up
         ctx.drawImage(sprite, -dw / 2, -dh / 2, dw, dh);
+        if (rs.id === selectedId) {
+          // selected ship: gold hull highlight
+          ctx.strokeStyle = 'rgba(255,215,0,0.25)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.roundRect(-dw / 2, -dh / 2, dw, dh, 7);
+          ctx.stroke();
+          ctx.strokeStyle = 'rgba(255,215,0,0.95)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(-dw / 2, -dh / 2, dw, dh, 7);
+          ctx.stroke();
+        }
         ctx.restore();
         topOffset = dh / 2;
       } else {
@@ -1398,6 +1421,13 @@ export class GameScreen {
         ctx.strokeStyle = own ? '#ffffff' : 'rgba(0,0,0,0.55)';
         ctx.lineWidth = own ? 2 : 1;
         ctx.stroke();
+        if (rs.id === selectedId) {
+          ctx.beginPath();
+          ctx.arc(x, y, r + 3, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,215,0,0.9)';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
         topOffset = r;
       }
 
