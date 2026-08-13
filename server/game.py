@@ -722,6 +722,15 @@ class Game:
                     dmg = cfg["impulse_dps"] * dt
                     for f in foes:
                         self._apply_damage(f, dmg)
+                    # the impulse aura also damages hostile missiles in range
+                    for ms in list(self.missiles):
+                        if (self._missile_owner(ms) != ship.player_id
+                                and _dist(ship.x, ship.y, ms.x, ms.y) <= cfg["impulse_range"]):
+                            ms.hp -= dmg
+                            if ms.hp <= 0:
+                                if ms in self.missiles:
+                                    self.missiles.remove(ms)
+                                self._destroy_missile(ms, ship)
                     if self.tick % 10 == 0:
                         self.events.append({"kind": "pulse", "from": ship.id,
                                             "x": ship.x, "y": ship.y,

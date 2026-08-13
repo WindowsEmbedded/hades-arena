@@ -125,6 +125,17 @@
       border-radius: 8px; font-size: 14px; display: none; z-index: 5;
       pointer-events: none; white-space: nowrap;
     }
+    #detailPanel {
+      position: absolute; left: 16px; top: 64px; z-index: 6;
+      background: rgba(11,16,32,.94); border: 1px solid #3d6f8f; border-radius: 10px;
+      padding: 10px 14px; min-width: 210px;
+      color: #dbe4f3; font-size: 13px; line-height: 1.6;
+      pointer-events: none; white-space: nowrap;
+    }
+    #detailPanel[hidden] { display: none; }
+    #detailPanel .dt-title { font-weight: 700; font-size: 14px; margin-bottom: 4px; color: #eaf2fb; }
+    #detailPanel .dt-row { display: flex; justify-content: space-between; gap: 18px; }
+    #detailPanel .dt-row .k { color: #8294b8; }
     #hint {
       position: absolute; bottom: 240px; left: 50%; transform: translateX(-50%);
       background: rgba(11,16,32,.72); border: 1px solid #26334f;
@@ -208,7 +219,8 @@
       <button id="sailBtn" class="iconBtn" type="button"><img src="img/sail.jpg" alt="选择目的地"></button>
     </div>
     <div id="selHint"></div>
-    <div id="hint">拖拽/F2 选择目的地（F2 确认）· 航行中拖拽或单击追加（免确认）· ESC/F3 取消 · F1 详情（生命/护盾/DPS/射程）· 滚轮缩放 · 左键拖空白平移 · 蓝圈=当前圈 · 红色区域=下次将缩掉的范围</div>
+    <div id="detailPanel" hidden></div>
+    <div id="hint">拖拽/F2 选择目的地（F2 确认）· 航行中拖拽或单击追加（免确认）· ESC/F3 取消 · F1 选中目标详情· 滚轮缩放 · 左键拖空白平移 · 蓝圈=当前圈 · 红色区域=下次将缩掉的范围</div>
     <div id="overlay" hidden>
       <div class="panel">
         <h1>对战结束</h1>

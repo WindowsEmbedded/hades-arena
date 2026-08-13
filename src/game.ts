@@ -274,6 +274,7 @@ export class GameScreen {
   private inspected: { kind: 'ship'; id: string } | { kind: 'missile'; id: number } | null = null;
   private pressPos: { x: number; y: number } | null = null;
   private shipTitleEl: HTMLDivElement;
+  private detailPanelEl: HTMLDivElement;
   private selHintEl: HTMLDivElement;
   private confirmRowEl: HTMLDivElement;
   private sailBtnEl: HTMLButtonElement;
@@ -318,6 +319,7 @@ export class GameScreen {
     this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
     this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
     this.shipTitleEl = doc.getElementById('shipTitle') as HTMLDivElement;
+    this.detailPanelEl = doc.getElementById('detailPanel') as HTMLDivElement;
     this.hintEl = doc.getElementById('hint') as HTMLDivElement;
 
     this.sailBtnEl.addEventListener('click', () => {
@@ -336,6 +338,8 @@ export class GameScreen {
       if (e.key === 'F1') {
         e.preventDefault();
         this.detailMode = !this.detailMode;
+        this.detailPanelEl.hidden = !this.detailMode;
+        if (this.detailMode) this.updateDetailPanel();
         return;
       }
       if (e.key === 'F2') {
@@ -886,6 +890,7 @@ export class GameScreen {
       this.shipTitleEl.textContent = ship && ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
       this.shipStatusEl.textContent = ship ? this.shipStatusText(ship) : '';
     }
+    if (this.detailMode) this.updateDetailPanel();
     // top-right: shrink countdown + match time
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
@@ -1015,7 +1020,6 @@ export class GameScreen {
     this.drawMissiles();
     this.drawExplosions();
     this.drawPulses();
-    this.drawDetails();
   }
 
   private drawMap(): void {
@@ -1163,41 +1167,74 @@ export class GameScreen {
     return (w.dps || 0) * mult;
   }
 
-  private drawDetails(): void {
+  private updateDetailPanel(): void {
+    const panel = this.detailPanelEl;
+    panel.replaceChildren();
     if (!this.detailMode) return;
-    const ctx = this.ctx;
-    ctx.font = '11px sans-serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'top';
-    for (const rs of this.ships.values()) {
-      if (!rs.alive) continue;
-      const own = rs.id === this.myShipId;
-      const lines: string[] = [];
-      lines.push(`生命 ${Math.ceil(rs.hp)}/${rs.maxHp}`);
-      if (rs.shieldType !== 'none') {
-        if (rs.shieldType === 'alpha') {
-          lines.push(rs.shieldPhase === 'active'
-            ? '护盾 无敌'
-            : rs.shieldPhase === 'cooling'
-              ? `护盾 冷却 ${rs.shieldTimer.toFixed(1)}s`
-              : '护盾 可用');
-        } else {
-          const strength = SHIELDS[rs.shieldType]?.strength || 0;
-          lines.push(`护盾 ${Math.ceil(rs.shieldHp)}/${strength}`);
-        }
+    const shown = this.resolveShown();
+    const title = document.createElement('div');
+    title.className = 'dt-title';
+    if (shown?.kind === 'missile') {
+      const ms = shown.ms;
+      const w = WEAPONS[ms.weapon as WeaponKey];
+      title.textContent = `导弹 · ${w?.label || ms.weapon}`;
+      panel.appendChild(title);
+      this.addDetailRow(panel, '生命', `${Math.ceil(ms.hp)}/${ms.max_hp}`);
+      if (w.missileSpeed) this.addDetailRow(panel, '速度', `${w.missileSpeed} AU/s`);
+      if (w.missileDamage) {
+        const rng = w.blast ? `（范围 ${w.blast} AU）` : '';
+        this.addDetailRow(panel, '爆炸伤害', `${w.missileDamage.toLocaleString()}${rng}`);
       }
-      lines.push(`DPS ${this.shipDps(rs).toFixed(0)}`);
-      const sx = this.toScreenX(rs.cx);
-      const sy = this.toScreenY(rs.cy);
-      const x = sx + SPRITE_W_PX / 2 + 5;
-      const y = sy - SPRITE_H_PX / 2;
-      let tw = 0;
-      for (const ln of lines) tw = Math.max(tw, ctx.measureText(ln).width);
-      ctx.fillStyle = 'rgba(8,13,24,0.55)';
-      ctx.fillRect(x - 4, y - 2, tw + 10, lines.length * 14 + 4);
-      ctx.fillStyle = own ? '#7fd4f7' : '#ff8bb0';
-      lines.forEach((ln, i) => ctx.fillText(ln, x, y + i * 14));
+      if (w.suppressionDamage) {
+        const rng = w.suppressionBlast ? `（范围 ${w.suppressionBlast} AU）` : '';
+        this.addDetailRow(panel, '压伤', `${w.suppressionDamage.toLocaleString()}${rng}`);
+      }
+      panel.hidden = false;
+      return;
     }
+    const ship = shown?.kind === 'ship' ? shown.ship : this.ships.get(this.myShipId);
+    title.textContent = ship && ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
+    panel.appendChild(title);
+    if (ship && ship.alive) {
+      const w = WEAPONS[ship.weapon as WeaponKey];
+      this.addDetailRow(panel, '生命', `${Math.ceil(ship.hp)}/${ship.maxHp}`);
+      if (ship.shieldType !== 'none') {
+        let txt: string;
+        if (ship.shieldType === 'alpha') {
+          txt = ship.shieldPhase === 'active'
+            ? '无敌'
+            : ship.shieldPhase === 'cooling'
+              ? `冷却 ${ship.shieldTimer.toFixed(1)}s`
+              : '可用';
+        } else {
+          const strength = SHIELDS[ship.shieldType]?.strength || 0;
+          txt = ship.shieldPhase === 'impulse' || ship.shieldPhase === 'active'
+            ? `${Math.ceil(ship.shieldHp)}/${strength}`
+            : ship.shieldPhase === 'cooling'
+              ? `冷却 ${ship.shieldTimer.toFixed(1)}s`
+              : '可用';
+        }
+        this.addDetailRow(panel, '护盾', txt);
+      }
+      this.addDetailRow(panel, '武器', w.label);
+      this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
+      this.addDetailRow(panel, '射程', `${w.range} AU`);
+      this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+    }
+    panel.hidden = false;
+  }
+
+  private addDetailRow(panel: HTMLDivElement, key: string, value: string): void {
+    const row = document.createElement('div');
+    row.className = 'dt-row';
+    const k = document.createElement('span');
+    k.className = 'k';
+    k.textContent = key;
+    const v = document.createElement('span');
+    v.textContent = value;
+    row.appendChild(k);
+    row.appendChild(v);
+    panel.appendChild(row);
   }
 
   private drawWaypoints(): void {

@@ -22,6 +22,9 @@ export const WEAPONS: Record<WeaponKey, {
   minRange?: number;
   addDpsPerTarget?: number;
   maxExtraTargets?: number;
+  missileSpeed?: number;
+  missileDamage?: number;
+  suppressionDamage?: number;
 }> = {
   battery: {
     label: '火炮',
@@ -75,6 +78,8 @@ export const WEAPONS: Record<WeaponKey, {
     interval: 10,
     maxTargets: 1,
     blast: 60,
+    missileSpeed: 25,
+    missileDamage: 18000,
   },
   rocket_launcher: {
     label: '火箭发射器',
@@ -85,6 +90,9 @@ export const WEAPONS: Record<WeaponKey, {
     blast: 120,
     suppressionBlast: 80,
     minRange: 156,
+    missileSpeed: 25,
+    missileDamage: 9850,
+    suppressionDamage: 2500,
   },
 };
 

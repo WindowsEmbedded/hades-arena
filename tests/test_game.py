@@ -509,6 +509,29 @@ class ShieldTest(unittest.TestCase):
         self.assertEqual(a.shield_phase, "active")
         self.assertEqual(a.speed_mult, 1.0)
 
+    def test_impulse_shield_damages_missiles(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 500.0), (0.0, 0.0)],
+                      shields=["none", "impulse"])
+        g.ships["1"].fire_ticks = 10 ** 9
+        a = g.ships["2"]
+        a.waypoints = [(300.0, 0.0)]
+        g.update()
+        self.assertTrue(g.activate_shield("2"))
+        hostile = game.Missile(id=1, from_id="1", x=50.0, y=0.0,
+                               dest_x=50.0, dest_y=100000.0, weapon="rocket_launcher",
+                               speed=0.0, damage=0.0, blast=0.0, hp=1000.0,
+                               max_hp=1000.0, suppression_damage=2500.0,
+                               suppression_blast=80.0)
+        friendly = game.Missile(id=2, from_id="2", x=50.0, y=10.0,
+                                dest_x=50.0, dest_y=100000.0, weapon="dart_launcher",
+                                speed=0.0, damage=0.0, blast=0.0, hp=250.0, max_hp=250.0)
+        g.missiles.extend([hostile, friendly])
+        for _ in range(10):  # 0.5s of impulse aura (120 dmg per tick)
+            g.update()
+        self.assertNotIn(hostile, g.missiles)  # destroyed by the aura
+        self.assertIn(friendly, g.missiles)    # own missiles are untouched
+        self.assertEqual(friendly.hp, 250.0)
+
     def test_impulse_shield_boost_survives_waypoint_stops(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
                       shields=["impulse", "none"])
