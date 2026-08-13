@@ -781,7 +781,7 @@ export class GameScreen {
     };
     if (me.waypoints.length > 0) {
       const last = me.waypoints[me.waypoints.length - 1];
-      const base = hasVisibleBelt(last[0], last[1]) ? '移动至小行星带' : '真空区';
+      const base = hasVisibleBelt(last[0], last[1]) ? '移动至小行星带' : '移动至真空区';
       return `${base} · 剩余 ${this.travelTimeLeft(me).toFixed(1)}s`;
     }
     const near = this.nearestBelt(me.cx, me.cy);
@@ -790,7 +790,7 @@ export class GameScreen {
       const dy = near.y - me.cy;
       if (dx * dx + dy * dy <= 50 * 50) return '泊靠在小行星带';
     }
-    return '真空区';
+    return '';  // parked/idle in void: show nothing
   }
 
   private travelTimeLeft(me: RenderShip): number {
