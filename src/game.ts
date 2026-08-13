@@ -302,6 +302,7 @@ export class GameScreen {
   private rocketRed: HTMLCanvasElement | null = null;
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
+  private blastBase: HTMLCanvasElement | null = null;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -392,6 +393,7 @@ export class GameScreen {
     shieldImg.src = 'img/ShipShield.png';
     shieldImg.onload = () => {
       this.shieldSprite = tintImage(shieldImg, '#80D8FB');
+      this.blastBase = tintImage(shieldImg, '#f97316');
     };
     const blastImg = new Image();
     blastImg.src = 'img/AreaShieldRing.png';
@@ -1224,6 +1226,14 @@ export class GameScreen {
         const r = (SHIELDS.blast.range || 180) * this.transform.scale;
         const strength = SHIELDS.blast.strength || 20000;
         const ratio = Math.max(0, Math.min(1, rs.shieldHp / strength));
+        // ShipShield as the base bubble, scaled to the same size, never clipped
+        if (this.blastBase) {
+          ctx.save();
+          ctx.globalAlpha = 0.85;
+          ctx.drawImage(this.blastBase, sx - r, sy - r, r * 2, r * 2);
+          ctx.restore();
+        }
+        // AreaShieldRing on top; completeness follows remaining strength
         ctx.save();
         ctx.globalAlpha = 0.9;
         ctx.beginPath();
