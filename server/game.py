@@ -120,7 +120,7 @@ CERBERUS_COLOR = "#FEAFCD"
 CERBERUS_TYPES: Dict[str, Dict[str, Any]] = {
     "sentinel":    {"label": "哨兵",   "hp": 600.0,   "speed": 21.0,  "weapon": "sentinel_battery"},
     "guardian":    {"label": "守卫",   "hp": 5600.0,  "speed": 23.1,  "weapon": "guardian_battery"},
-    "colossus":    {"label": "巨像",   "hp": 15000.0, "speed": 25.2,  "weapon": "colossus_laser"},
+    "colossus":    {"label": "巨型舰", "hp": 15000.0, "speed": 25.2,  "weapon": "colossus_laser"},
     "interceptor": {"label": "拦截者", "hp": 4500.0,  "speed": 54.6,  "weapon": "interceptor_mbattery"},
 }
 
@@ -528,6 +528,9 @@ class Game:
         The chase goal is the target's docking belt (or its sailing destination);
         once every player leaves the home sector the cerberus stops caring.
         """
+        if ship.cerberus_type == "interceptor":
+            self._ai_cerberus_patrol(ship)
+            return
         home = ship.cerberus_sector
         targets = [
             s for s in self.ships.values()
@@ -550,7 +553,36 @@ class Game:
             return  # waiting a few seconds before the next chase
         rng = self._rng or random
         ship.cerberus_pause_ticks = rng.randint(40, 160)  # random 2-8s wait
-        ship.waypoints = [self._cerberus_goal(target)]
+        goal = self._clamp_to_home(ship, self._cerberus_goal(target))
+        ship.waypoints = [goal]
+
+    def _ai_cerberus_patrol(self, ship: Ship) -> None:
+        """Interceptor: patrol the whole map, one random leg every 8-15s."""
+        ship.cerberus_awake = True
+        if ship.waypoints:
+            return  # finish the current patrol leg first
+        if ship.cerberus_pause_ticks > 0:
+            ship.cerberus_pause_ticks -= 1
+            return  # waiting between patrol legs
+        rng = self._rng or random
+        ship.cerberus_pause_ticks = rng.randint(160, 300)  # 8-15s
+        bounds = map_bounds()
+        ship.waypoints = [(rng.uniform(bounds["min_x"], bounds["max_x"]),
+                           rng.uniform(bounds["min_y"], bounds["max_y"]))]
+
+    def _clamp_to_home(self, ship: Ship, goal: Tuple[float, float]) -> Tuple[float, float]:
+        """Sentinel/Guardian/Colossus never leave their home sector."""
+        if ship.cerberus_sector is None:
+            return goal
+        q, r = ship.cerberus_sector
+        cx, cy = hex_center(q, r)
+        rad = HEX_EDGE * math.sqrt(3.0) / 2.0  # hex inradius: strictly inside the hex
+        dx = goal[0] - cx
+        dy = goal[1] - cy
+        d = math.hypot(dx, dy)
+        if d <= rad:
+            return goal
+        return (cx + dx / d * rad, cy + dy / d * rad)
 
     # ---------- commands ----------
 

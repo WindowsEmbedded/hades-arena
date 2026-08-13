@@ -133,7 +133,7 @@ export const WEAPONS: Record<WeaponKey, {
 export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> = {
   sentinel: { label: '哨兵', sprite: 'img/cerberus/Sentinel.png' },
   guardian: { label: '守卫', sprite: 'img/cerberus/Guardian.png' },
-  colossus: { label: '巨像', sprite: 'img/cerberus/Colossus.png' },
+  colossus: { label: '巨型舰', sprite: 'img/cerberus/Colossus.png' },
   interceptor: { label: '拦截者', sprite: 'img/cerberus/Interceptor.png' },
 };
 export const CERBERUS_COLOR = '#FEAFCD';

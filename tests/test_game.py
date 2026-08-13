@@ -1691,6 +1691,31 @@ class CerberusTest(unittest.TestCase):
             g.update()
         self.assertEqual(c.waypoints, wps)  # still waiting
 
+    def test_cerberus_never_leaves_home_sector(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        p = g.ships["1"]
+        p.waypoints = [(400.0, 0.0)]  # destination far outside the center sector
+        for _ in range(400):
+            g.update()
+            if not c.alive:
+                break
+        rad = game.HEX_EDGE * math.sqrt(3.0) / 2.0
+        self.assertLessEqual(math.hypot(c.x, c.y), rad + 1.0)  # stayed in its sector
+        self.assertGreater(c.x, 100.0)  # it did chase toward the target
+
+    def test_interceptor_patrols_map(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("interceptor", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        for _ in range(60):  # no player in its home sector, but it still patrols
+            g.update()
+        self.assertTrue(c.cerberus_awake)
+        self.assertGreater(math.hypot(c.x, c.y), 0.0)  # sailed somewhere
+
     def test_cerberus_finishes_sail_after_player_leaves(self):
         g = make_game(["battery", "battery"], positions=[(150.0, 0.0), (300.0, 200.0)])
         g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
