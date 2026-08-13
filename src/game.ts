@@ -54,6 +54,13 @@ function dominantColor(img: HTMLImageElement): string {
   return `rgb(${r * 8 + 4},${g * 8 + 4},${b * 8 + 4})`;
 }
 
+function lightenColor(rgb: string, frac: number): string {
+  const m = rgb.match(/\d+/g);
+  if (!m || m.length < 3) return rgb;
+  const mix = (v: number) => Math.round(v + (255 - v) * frac);
+  return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
+}
+
 // small constant correction for the sprite nose direction (degrees), tunable
 const SPRITE_TILT_RAD = 0;
 
@@ -255,6 +262,12 @@ export class GameScreen {
   private shieldSquareEl: HTMLDivElement | null = null;
   private iconsBuilt = false;
   private selHintEl: HTMLDivElement;
+  private confirmRowEl: HTMLDivElement;
+  private sailBtnEl: HTMLButtonElement;
+  private yesBtnEl: HTMLButtonElement;
+  private noBtnEl: HTMLButtonElement;
+  private shipStatusEl: HTMLDivElement;
+  private hintEl: HTMLDivElement;
   private spriteBlue: HTMLCanvasElement | null = null;
   private spriteRed: HTMLCanvasElement | null = null;
   private dartBlue: HTMLCanvasElement | null = null;
@@ -286,6 +299,18 @@ export class GameScreen {
     this.hpText = doc.getElementById('hpText') as HTMLSpanElement;
     this.shieldSeg = doc.getElementById('shieldSeg') as HTMLDivElement;
     this.selHintEl = doc.getElementById('selHint') as HTMLDivElement;
+    this.confirmRowEl = doc.getElementById('confirmRow') as HTMLDivElement;
+    this.sailBtnEl = doc.getElementById('sailBtn') as HTMLButtonElement;
+    this.yesBtnEl = doc.getElementById('yesBtn') as HTMLButtonElement;
+    this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
+    this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
+    this.hintEl = doc.getElementById('hint') as HTMLDivElement;
+
+    this.sailBtnEl.addEventListener('click', () => {
+      if (this.selectMode === 'off') this.handleF2();
+    });
+    this.yesBtnEl.addEventListener('click', () => this.confirmPicked());
+    this.noBtnEl.addEventListener('click', () => this.handleF3OrEsc());
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', (e) => {
@@ -526,18 +551,47 @@ export class GameScreen {
     const me = this.ships.get(this.myShipId);
     if (!me || !me.alive) return;
     if (this.selectMode === 'confirming' && this.pickedBelt) {
-      // confirm the picked destination
-      this.sendCmd([[this.pickedBelt.x, this.pickedBelt.y]]);
-      this.send({ type: 'pending', waypoint: null });
-      this.selectMode = 'off';
-      this.pickedBelt = null;
-      this.updateSelHint();
+      this.confirmPicked();
       return;
     }
     // enter pick mode: click an asteroid, then F2 again to confirm
     this.selectMode = 'picking';
     this.pickedBelt = null;
     this.updateSelHint();
+  }
+
+  private confirmPicked(): void {
+    const me = this.ships.get(this.myShipId);
+    if (!me || !me.alive || this.selectMode !== 'confirming' || !this.pickedBelt) return;
+    this.sendCmd([[this.pickedBelt.x, this.pickedBelt.y]]);
+    this.send({ type: 'pending', waypoint: null });
+    this.selectMode = 'off';
+    this.pickedBelt = null;
+    this.updateSelHint();
+  }
+
+  private shipStatusText(me: RenderShip): string {
+    if (!me.alive) return '已阵亡';
+    const hasVisibleBelt = (x: number, y: number): boolean => {
+      for (const b of this.map.belts) {
+        if (this.hiddenBelts.has(b.id)) continue;
+        const dx = b.x - x;
+        const dy = b.y - y;
+        if (dx * dx + dy * dy < 1) return true;
+      }
+      return false;
+    };
+    if (me.waypoints.length > 0) {
+      const last = me.waypoints[me.waypoints.length - 1];
+      return hasVisibleBelt(last[0], last[1]) ? '移动至小行星带' : '真空区';
+    }
+    const near = this.nearestBelt(me.cx, me.cy);
+    if (near) {
+      const dx = near.x - me.cx;
+      const dy = near.y - me.cy;
+      if (dx * dx + dy * dy <= 50 * 50) return '泊靠在小行星带';
+    }
+    return '真空区';
   }
 
   private handleF3OrEsc(): void {
@@ -568,6 +622,8 @@ export class GameScreen {
     } else {
       this.selHintEl.style.display = 'none';
     }
+    this.confirmRowEl.style.display = this.selectMode === 'confirming' ? 'flex' : 'none';
+    this.hintEl.style.display = this.selectMode === 'off' ? 'block' : 'none';
   }
 
   private sendCmd(waypoints: Array<[number, number]>): void {
@@ -692,13 +748,14 @@ export class GameScreen {
       }
       container.appendChild(wrap);
       img.onload = () => {
-        sq.style.background = dominantColor(img);
+        sq.style.background = lightenColor(dominantColor(img), 0.7);
       };
     }
   }
 
   private updateHud(): void {
     const me = this.ships.get(this.myShipId);
+    this.shipStatusEl.textContent = me ? this.shipStatusText(me) : '';
     // top-right: shrink countdown + match time
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
