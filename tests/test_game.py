@@ -766,7 +766,7 @@ class MotionShieldTest(unittest.TestCase):
         self.assertGreater(a.speed, 0.5)
         self.assertEqual(a.shield_phase, "active")
         g._apply_damage(a, 1000.0)
-        self.assertAlmostEqual(a.hp, 10000.0 - 850.0, places=1)  # 15% absorbed
+        self.assertAlmostEqual(a.hp, 10000.0 - 150.0, places=1)  # 85% absorbed
 
     def test_motion_shield_inactive_when_stopped(self):
         g = self.make_motion_game()

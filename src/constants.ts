@@ -109,7 +109,7 @@ export const SHIELDS: Record<string, { label: string; range?: number; strength?:
   impulse: { label: '脉冲护盾', range: 80, strength: 6390 },
   regen: { label: '再生护盾', strength: 11000 },
   omega: { label: '奥米加护盾', strength: 11000 },
-  motion: { label: '运动护盾', motionPct: 15 },
+  motion: { label: '运动护盾', motionPct: 85 },
 };
 
 export const MODULE_ICONS: Record<string, string> = {

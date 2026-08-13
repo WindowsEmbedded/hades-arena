@@ -116,7 +116,7 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
     },
     "motion": {
         "label": "运动护盾",
-        "motion_pct": 0.15,  # MotionShieldPct max level (lv10) = 15%
+        "motion_pct": 0.85,  # MotionShieldPct raw 15 = 15% damage taken => absorbs 85% at max level
     },
 }
 
