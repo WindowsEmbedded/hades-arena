@@ -16,7 +16,7 @@ interface LobbyState {
 }
 
 export class Lobby {
-  private onConnectClick?: (url: string, name: string, weapon: string, shield: string) => void;
+  private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[]) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
@@ -43,7 +43,7 @@ export class Lobby {
     defaultName: string;
     defaultWeapon: string;
     defaultShield: string;
-    onConnect?: (url: string, name: string, weapon: string, shield: string) => void;
+    onConnect?: (url: string, name: string, weapon: string, shield: string, modules: string[]) => void;
     onStart?: (count: number, cerberusLevel: string) => void;
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
@@ -133,7 +133,7 @@ export class Lobby {
       const shield = this.shield.value;
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
-      this.onConnectClick?.(url, name, weapon, shield);
+      this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value));
     });
 
     this.startBtn.addEventListener('click', () => {
@@ -155,7 +155,7 @@ export class Lobby {
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
-      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value);
+      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value, this.moduleSelects.map((sel) => sel.value));
     }
   }
 

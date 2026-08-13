@@ -207,6 +207,9 @@ async def handler(ws) -> None:
                     ws,
                 )
                 player.shield = _normalize_shield(msg.get("shield"))
+                raw_modules = msg.get("combat_modules") or []
+                player.combat_modules = (
+                    [m for m in raw_modules if m in game.COMBAT_MODULE_KEYS] + [""] * 4)[:4]
                 room.next_pid += 1
                 room.players[ws] = player
                 if room.host_ws is None:

@@ -30,10 +30,10 @@ const lobby = new Lobby(document, {
   defaultName: params.get('name') || '玩家1',
   defaultWeapon: params.get('weapon') || 'battery',
   defaultShield: params.get('shield') || 'none',
-  onConnect: (url, name, weapon, shield) => {
+  onConnect: (url, name, weapon, shield, modules) => {
     conn = new Connection(url);
     conn.onOpen = () => {
-      conn!.send({ type: 'join', name, weapon, shield });
+      conn!.send({ type: 'join', name, weapon, shield, combat_modules: modules || [] });
     };
     conn.onClose = () => {
       lobby.setConnecting(false);
