@@ -1290,5 +1290,198 @@ class BlastShieldTest(unittest.TestCase):
         self.assertAlmostEqual(ship1["shield_timer"], 45.0, places=1)
 
 
+class AllyShieldTest(unittest.TestCase):
+    def test_ally_shield_activation_duration_cd(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)],
+                      shields=["ally", "none"])
+        a = g.ships["1"]
+        self.assertTrue(g.activate_shield("1"))
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.shield_hp, 20000.0)
+        for _ in range(900):  # 45s duration
+            g.update()
+        self.assertEqual(a.shield_phase, "cooling")
+        for _ in range(300):  # CD counted from activation: 60s total -> ready
+            g.update()
+        self.assertEqual(a.shield_phase, "ready")
+
+    def test_ally_shield_protects_friendly_ship(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
+                      shields=["ally", "none", "none"])
+        carrier, friend, enemy = g.ships["1"], g.ships["2"], g.ships["3"]
+        carrier.team = 1
+        friend.team = 1
+        g.activate_shield("1")
+        for _ in range(10):  # one battery shot each
+            g.update()
+        self.assertEqual(friend.hp, 10000.0)  # absorbed by the ally shield
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 704 * 0.5, places=1)
+        self.assertAlmostEqual(enemy.hp, 10000.0 - 704 * 0.5 * 2, places=1)
+
+    def test_ally_shield_does_not_protect_carrier(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (50.0, 0.0)],
+                      shields=["ally", "none"])
+        carrier, enemy = g.ships["1"], g.ships["2"]
+        g.activate_shield("1")
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(carrier.hp, 10000.0 - 704 * 0.5, places=1)
+        self.assertEqual(carrier.shield_hp, 20000.0)
+
+    def test_ally_shield_range_boundary(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (160.0, 0.0), (200.0, 0.0)],
+                      shields=["ally", "none", "none"])
+        carrier, friend, enemy = g.ships["1"], g.ships["2"], g.ships["3"]
+        carrier.team = 1
+        friend.team = 1
+        g.activate_shield("1")
+        for _ in range(10):
+            g.update()
+        self.assertEqual(friend.hp, 10000.0)  # 160 AU: inside the area
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 704 * 0.5, places=1)
+
+        g2 = make_game(["battery", "battery", "battery"],
+                       positions=[(0.0, 0.0), (161.0, 0.0), (200.0, 0.0)],
+                       shields=["ally", "none", "none"])
+        carrier2, friend2, _enemy2 = g2.ships["1"], g2.ships["2"], g2.ships["3"]
+        carrier2.team = 1
+        friend2.team = 1
+        g2.activate_shield("1")
+        for _ in range(10):
+            g2.update()
+        self.assertAlmostEqual(friend2.hp, 10000.0 - 704 * 0.5, places=1)  # 161 AU: outside
+        self.assertEqual(carrier2.shield_hp, 20000.0)
+
+    def test_ally_shield_different_team_not_protected(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
+                      shields=["ally", "none", "none"])
+        carrier, friend, _enemy = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_shield("1")  # friend keeps its own team (2) -> not covered
+        for _ in range(10):
+            g.update()
+        # carrier and the enemy both fire at the friend (both are hostile to it)
+        self.assertAlmostEqual(friend.hp, 10000.0 - 704 * 0.5 * 2, places=1)
+        self.assertEqual(carrier.shield_hp, 20000.0)
+
+    def test_ally_shield_protects_from_aoe(self):
+        g = make_game(["rocket_launcher", "battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
+                      shields=["ally", "none", "none"])
+        carrier, friend, enemy = g.ships["1"], g.ships["2"], g.ships["3"]
+        carrier.team = 1
+        friend.team = 1
+        g.activate_shield("1")
+        ms = game.Missile(id=1, from_id="3", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                          hp=1000.0, max_hp=1000.0)
+        g._explode_missile(ms)
+        self.assertEqual(friend.hp, 10000.0)  # absorbed by the ally shield
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 9850.0, places=1)
+        self.assertAlmostEqual(carrier.hp, 10000.0 - 9850.0, places=1)  # carrier not covered
+
+    def test_ally_shield_applies_after_own_shield(self):
+        g = make_game(["battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0)],
+                      shields=["ally", "omega"])
+        carrier, friend = g.ships["1"], g.ships["2"]
+        carrier.team = 1
+        friend.team = 1
+        g.activate_shield("1")
+        g.activate_shield("2")
+        g._apply_damage(friend, 15000.0)
+        self.assertEqual(friend.hp, 10000.0)
+        self.assertEqual(friend.shield_hp, 0.0)
+        self.assertEqual(friend.shield_phase, "cooling")
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 4000.0, places=1)
+
+    def test_ally_shield_multiple_weakest_first(self):
+        g = make_game(["battery", "battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (60.0, 0.0), (30.0, 0.0), (100.0, 0.0)],
+                      shields=["ally", "ally", "none", "none"])
+        c1, c2, friend, _enemy = g.ships["1"], g.ships["2"], g.ships["3"], g.ships["4"]
+        for s in (c1, c2, friend):
+            s.team = 1
+        g.activate_shield("1")
+        g.activate_shield("2")
+        c1.shield_hp = 5000.0
+        c2.shield_hp = 20000.0
+        g._apply_damage(friend, 12000.0)
+        self.assertEqual(c1.shield_hp, 0.0)
+        self.assertEqual(c1.shield_phase, "cooling")
+        self.assertAlmostEqual(c2.shield_hp, 20000.0 - 7000.0, places=1)
+        self.assertEqual(friend.hp, 10000.0)
+
+    def test_ally_shield_protects_friendly_missile(self):
+        g = make_game(["rocket_launcher", "battery", "battery"],
+                      positions=[(600.0, 0.0), (0.0, 0.0), (180.0, 0.0)],
+                      shields=["none", "ally", "none"])
+        a, carrier, e = g.ships["1"], g.ships["2"], g.ships["3"]
+        a.team = 1
+        carrier.team = 1
+        g.activate_shield("2")
+        g.missiles.append(game.Missile(
+            id=1, from_id="1", x=100.0, y=0.0, dest_x=500.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=1000.0, max_hp=1000.0))
+        for _ in range(2):
+            g.update()
+        ms = next(m for m in g.missiles if m.id == 1)
+        self.assertAlmostEqual(ms.hp, 1000.0, places=1)  # interception fully absorbed
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 704 * 0.5, places=1)
+
+    def test_ally_shield_missile_destroyed_when_leftover(self):
+        g = make_game(["rocket_launcher", "battery", "battery"],
+                      positions=[(600.0, 0.0), (0.0, 0.0), (180.0, 0.0)],
+                      shields=["none", "ally", "none"])
+        a, carrier, _e = g.ships["1"], g.ships["2"], g.ships["3"]
+        a.team = 1
+        carrier.team = 1
+        g.activate_shield("2")
+        carrier.shield_hp = 100.0
+        g.missiles.append(game.Missile(
+            id=99, from_id="1", x=100.0, y=0.0, dest_x=500.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=200.0, max_hp=200.0))
+        g.update()
+        self.assertFalse(any(m.id == 99 for m in g.missiles))  # leftover damage destroys it
+        self.assertEqual(carrier.shield_phase, "cooling")
+        self.assertEqual(carrier.shield_hp, 0.0)
+
+    def test_ally_shield_protects_missile_from_impulse_aura(self):
+        g = make_game(["battery", "battery", "rocket_launcher"],
+                      positions=[(0.0, 0.0), (120.0, 0.0), (400.0, 0.0)],
+                      shields=["impulse", "ally", "none"])
+        impulse_ship, carrier, launcher = g.ships["1"], g.ships["2"], g.ships["3"]
+        impulse_ship.team = 1
+        launcher.team = 2  # missile is friendly to the ally carrier
+        g.activate_shield("2")
+        impulse_ship.waypoints = [(200.0, 0.0)]
+        g.update()  # start moving; ships exchange one battery shot
+        g.activate_shield("1")  # impulse shield while moving
+        g.missiles.append(game.Missile(
+            id=1, from_id="3", x=50.0, y=0.0, dest_x=500.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=1000.0, max_hp=1000.0))
+        g.update()  # aura tick: 2400*0.05 = 120, absorbed by the ally shield
+        ms = next(m for m in g.missiles if m.id == 1)
+        self.assertAlmostEqual(ms.hp, 1000.0, places=1)
+        self.assertAlmostEqual(carrier.shield_hp, 20000.0 - 120.0, places=1)
+        self.assertAlmostEqual(carrier.hp, 10000.0 - 704 * 0.5, places=1)  # only the first exchange
+
+    def test_ally_shield_snapshot(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)],
+                      shields=["ally", "none"])
+        g.activate_shield("1")
+        snap = g.snapshot()
+        ship1 = next(s for s in snap["ships"] if s["id"] == "1")
+        self.assertEqual(ship1["shield"], "ally")
+        self.assertEqual(ship1["shield_phase"], "active")
+        self.assertEqual(ship1["shield_hp"], 20000.0)
+        self.assertAlmostEqual(ship1["shield_timer"], 45.0, places=1)
+
+
 if __name__ == "__main__":
     unittest.main()

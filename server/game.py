@@ -128,6 +128,13 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
         "strength": 20000.0,  # ShieldStrengthPvP lv15
         "range": 180.0,     # EffectRadius 1800 / 10
     },
+    "ally": {
+        "label": "同盟护盾",
+        "duration": 45.0,   # EffectDurationx10BS 450 / 10
+        "recharge": 60.0,   # ActivationDelayBLS 60 (CD counts from activation)
+        "strength": 20000.0,  # ShieldStrengthPvP lv15
+        "range": 160.0,     # EffectRadius 1600 / 10
+    },
     "motion": {
         "label": "运动护盾",
         "motion_pct": 0.85,  # MotionShieldPct raw 15 = 15% damage taken => absorbs 85% at max level
@@ -657,7 +664,11 @@ class Game:
                 ]
                 if hostile:
                     ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
-                    ms.hp -= self._damage_per_shot(ship, w, eff_dps)
+                    shot = self._damage_per_shot(ship, w, eff_dps)
+                    mteam = self._missile_team(ms)
+                    if mteam is not None:
+                        shot = self._ally_absorb(mteam, ms.x, ms.y, shot)
+                    ms.hp -= shot
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": f"m{ms.id}", "weapon": ship.weapon,
                                         "to_x": ms.x, "to_y": ms.y})
@@ -696,7 +707,7 @@ class Game:
             if target.speed > 0.5:
                 dmg *= (1.0 - SHIELDS["motion"]["motion_pct"])
         elif (target.shield_phase in ("impulse", "active") and target.shield in SHIELDS
-              and target.shield != "blast"):  # blast shield only reduces AoE, never direct damage
+              and target.shield not in ("blast", "ally")):  # blast/ally never absorb their own direct damage
             if target.shield == "alpha":
                 return  # code-level invincibility while active
             if target.shield == "regen":
@@ -719,6 +730,7 @@ class Game:
                 dmg -= absorbed
                 if dmg <= 0:
                     return
+        dmg = self._ally_absorb(target.team, target.x, target.y, dmg, exclude_id=target.id)
         target.hp -= dmg
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any],
@@ -761,6 +773,33 @@ class Game:
                 s.shield_phase = "cooling"
                 s.shield_ticks = 0
         return amount
+
+    def _ally_absorb(self, team: int, x: float, y: float, dmg: float,
+                     exclude_id: Optional[str] = None) -> float:
+        """Ally shields of the same team absorb damage for friendly ships/missiles.
+
+        The activating battleship itself is not covered by its own shield
+        (AreaShieldCoversOwnShip=0); other friendly ships and missiles in the
+        160 AU effect area are. Weakest shield absorbs first.
+        """
+        cfg = SHIELDS["ally"]
+        shields = [
+            s for s in self.ships.values()
+            if s.alive and s.shield == "ally" and s.shield_phase == "active"
+            and s.team == team and s.id != exclude_id
+            and _dist(s.x, s.y, x, y) <= cfg["range"]
+        ]
+        shields.sort(key=lambda s: s.shield_hp)
+        for s in shields:
+            if dmg <= 0:
+                break
+            absorbed = min(s.shield_hp, dmg)
+            s.shield_hp -= absorbed
+            dmg -= absorbed
+            if s.shield_hp <= 0:
+                s.shield_phase = "cooling"
+                s.shield_ticks = 0
+        return dmg
 
     def _multi_targets(self, ship: Ship, w: Dict[str, Any]) -> List[Tuple[str, Any]]:
         """Enemy ships and hostile missiles in range, nearest first."""
@@ -807,6 +846,9 @@ class Game:
 
     def _apply_target_damage(self, ship: Ship, target: Any, dmg: float) -> None:
         if isinstance(target, Missile):
+            mteam = self._missile_team(target)
+            if mteam is not None:
+                dmg = self._ally_absorb(mteam, target.x, target.y, dmg)
             target.hp -= dmg
             self.events.append({"kind": "shot", "from": ship.id, "to": f"m{target.id}",
                                 "weapon": ship.weapon, "to_x": target.x, "to_y": target.y})
@@ -921,7 +963,11 @@ class Game:
                     for ms in list(self.missiles):
                         if (self._missile_team(ms) != ship.team
                                 and _dist(ship.x, ship.y, ms.x, ms.y) <= cfg["impulse_range"]):
-                            ms.hp -= dmg
+                            mteam = self._missile_team(ms)
+                            admg = dmg
+                            if mteam is not None:
+                                admg = self._ally_absorb(mteam, ms.x, ms.y, admg)
+                            ms.hp -= admg
                             if ms.hp <= 0:
                                 if ms in self.missiles:
                                     self.missiles.remove(ms)

@@ -303,6 +303,10 @@ export class GameScreen {
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
   private blastBase: HTMLCanvasElement | null = null;
+  private allyBaseBlue: HTMLCanvasElement | null = null;
+  private allyBaseRed: HTMLCanvasElement | null = null;
+  private allyRingBlue: HTMLCanvasElement | null = null;
+  private allyRingRed: HTMLCanvasElement | null = null;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -394,11 +398,15 @@ export class GameScreen {
     shieldImg.onload = () => {
       this.shieldSprite = tintImage(shieldImg, '#80D8FB');
       this.blastBase = tintImage(shieldImg, '#f97316');
+      this.allyBaseBlue = tintImage(shieldImg, '#80D8FB');
+      this.allyBaseRed = tintImage(shieldImg, '#FF608E');
     };
     const blastImg = new Image();
     blastImg.src = 'img/AreaShieldRing.png';
     blastImg.onload = () => {
       this.blastRing = tintImage(blastImg, '#f97316');
+      this.allyRingBlue = tintImage(blastImg, '#80D8FB');
+      this.allyRingRed = tintImage(blastImg, '#FF608E');
     };
   }
 
@@ -961,6 +969,17 @@ export class GameScreen {
       } else {
         shieldStatus = own ? '可用（点击激活）' : '可用';
       }
+    } else if (ship.shieldType === 'ally') {
+      const strength = SHIELDS.ally.strength || 20000;
+      if (ship.shieldPhase === 'active') {
+        shieldRatio = Math.max(0, Math.min(1, ship.shieldHp / strength));
+        shieldStatus = own ? `激活 ${ship.shieldTimer.toFixed(1)}s` : '激活';
+      } else if (ship.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${ship.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
     } else if (ship.shieldType === 'motion') {
       const pct = SHIELDS.motion.motionPct || 15;
       if (ship.shieldPhase === 'active') {
@@ -1219,6 +1238,30 @@ export class GameScreen {
         ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
         ctx.lineWidth = own ? 1.5 : 1;
         ctx.stroke();
+      } else if (rs.shieldType === 'ally' && rs.shieldPhase === 'active') {
+        const ar = (SHIELDS.ally.range || 160) * this.transform.scale;
+        const astrength = SHIELDS.ally.strength || 20000;
+        const aratio = Math.max(0, Math.min(1, rs.shieldHp / astrength));
+        const own = rs.id === this.myShipId;
+        const abase = own ? this.allyBaseBlue : this.allyBaseRed;
+        const aring = own ? this.allyRingBlue : this.allyRingRed;
+        if (abase) {
+          ctx.save();
+          ctx.globalAlpha = 0.85;
+          ctx.drawImage(abase, sx - ar, sy - ar, ar * 2, ar * 2);
+          ctx.restore();
+        }
+        if (aring) {
+          ctx.save();
+          ctx.globalAlpha = 0.9;
+          ctx.beginPath();
+          ctx.moveTo(sx, sy);
+          ctx.arc(sx, sy, ar, -Math.PI / 2, -Math.PI / 2 + aratio * Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(aring, sx - ar, sy - ar, ar * 2, ar * 2);
+          ctx.restore();
+        }
       } else if (rs.shieldType === 'blast' && rs.shieldPhase === 'active' && this.blastRing) {
         // blast shield: AreaShieldRing tinted orange, scaled to the 180 AU range;
         // the ring's completeness follows the remaining shield strength (full ring
@@ -1662,7 +1705,14 @@ export class GameScreen {
             ctx.fill();
           }
           ctx.restore();
-        } else if (this.shieldSprite && rs.shieldType !== 'blast') {
+        } else if (rs.shieldType === 'ally') {
+        // ally shield carrier: hollow frame in the ship's display color
+        const fw = SPRITE_W_PX + 8;
+        const fh = SPRITE_H_PX + 8;
+        ctx.strokeStyle = own ? '#80D8FB' : '#FF608E';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(x - fw / 2, y - fh / 2, fw, fh);
+      } else if (this.shieldSprite && rs.shieldType !== 'blast') {
           const sd = 76;
           ctx.save();
           ctx.globalAlpha = 0.9;
