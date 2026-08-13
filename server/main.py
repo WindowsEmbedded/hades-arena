@@ -31,6 +31,7 @@ class Room:
         self.players: Dict[Any, Player] = {}
         self.next_pid = 1
         self.target_count = 5
+        self.cerberus_level = "off"
         self.status = "lobby"  # lobby | waiting | playing
         self.host_ws: Optional[Any] = None
         self.game: Optional[game.Game] = None
@@ -70,6 +71,7 @@ def lobby_payload() -> Dict[str, Any]:
         "type": "lobby_state",
         "status": room.status,
         "target_count": room.target_count,
+        "cerberus_level": room.cerberus_level,
         "host_id": host_player.id if host_player is not None else None,
         "players": [
             {
@@ -90,7 +92,7 @@ async def broadcast_lobby() -> None:
 
 def start_game() -> None:
     players = list(room.players.values())
-    room.game = game.Game(players)
+    room.game = game.Game(players, cerberus_level=room.cerberus_level)
     for p in players:
         p.ship_id = str(p.id)
         p.host = (p.ws == room.host_ws)
@@ -116,7 +118,7 @@ async def game_loop() -> None:
                         "weapon": s.weapon,
                         "color": s.color,
                     }
-                    for s in g.ships.values()
+                    for s in g.ships.values() if s.player_id != 0
                 ],
                 "you": {
                     "id": p.id,
@@ -148,6 +150,7 @@ async def game_loop() -> None:
             p.ship_id = None
         room.status = "lobby"
         room.target_count = 5
+        room.cerberus_level = "off"
         await broadcast_lobby()
 
 
@@ -207,6 +210,8 @@ async def handler(ws) -> None:
                         room.target_count = max(2, min(8, int(msg.get("player_count", 5))))
                     except (TypeError, ValueError):
                         room.target_count = 5
+                    level = str(msg.get("cerberus_level", "off"))
+                    room.cerberus_level = level if level in game.CERBERUS_LEVELS else "off"
                     room.status = "waiting"
                     if len(room.players) >= room.target_count:
                         start_game()

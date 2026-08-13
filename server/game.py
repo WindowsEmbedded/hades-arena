@@ -91,7 +91,75 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "link_range": 360.0, "link_dps_pct": 0.2,
         "link_range_per_link": 32.0, "max_incoming_links": 2,
     },
+    "sentinel_battery": {
+        "label": "哨兵火炮", "hidden": True,
+        "dps": 200.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 40,
+    },
+    "guardian_battery": {
+        "label": "守卫火炮", "hidden": True,
+        "dps": 50.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 40,
+    },
+    "colossus_laser": {
+        "label": "巨像激光", "hidden": True,
+        "range": 120.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 1, "switch_ticks": 0,
+        "ramp": ((0.0, 60.0), (3.0, 150.0), (6.0, 500.0)),
+    },
+    "interceptor_mbattery": {
+        "label": "拦截者多管", "hidden": True,
+        "dps": 90.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 4, "switch_ticks": 0,
+    },
 }
+
+CERBERUS_COLOR = "#FEAFCD"
+
+# Cerberus ship configs: Blue Star wiki values (ranges /10, speed BLS 100 == 21 AU/s)
+CERBERUS_TYPES: Dict[str, Dict[str, Any]] = {
+    "sentinel":    {"label": "哨兵",   "hp": 600.0,   "speed": 21.0,  "weapon": "sentinel_battery"},
+    "guardian":    {"label": "守卫",   "hp": 5600.0,  "speed": 23.1,  "weapon": "guardian_battery"},
+    "colossus":    {"label": "巨像",   "hp": 15000.0, "speed": 25.2,  "weapon": "colossus_laser"},
+    "interceptor": {"label": "拦截者", "hp": 4500.0,  "speed": 54.6,  "weapon": "interceptor_mbattery"},
+}
+
+# Spawn composition per difficulty and ring (center/r1/r2/r3); each ring picks one
+# variant; counts are (lo, hi) inclusive ranges. High-difficulty Bomber/Storm/Phoenix
+# are replaced by Colossus (v1 only has the four basic ships).
+CERBERUS_GROUPS: Dict[str, Dict[str, List[Dict[str, Tuple[int, int]]]]] = {
+    "very_low": {
+        "center": [{"guardian": (1, 1)}],
+        "r1": [{"sentinel": (0, 1)}],
+        "r2": [{"sentinel": (1, 1), "guardian": (0, 1)}],
+        "r3": [{"sentinel": (0, 1)}],
+    },
+    "low": {
+        "center": [{}],
+        "r1": [{"interceptor": (0, 1)}],
+        "r2": [{"sentinel": (0, 1), "guardian": (0, 1)}],
+        "r3": [{}],
+    },
+    "mid": {
+        "center": [{"colossus": (1, 1)}, {}, {"colossus": (1, 1)}],
+        "r1": [{"colossus": (1, 1)}, {"guardian": (1, 1), "interceptor": (1, 2)}, {}],
+        "r2": [
+            {"guardian": (0, 1), "interceptor": (1, 2)},
+            {"sentinel": (1, 1), "guardian": (0, 1)},
+            {"interceptor": (0, 1)},
+        ],
+        "r3": [{"sentinel": (1, 2)}],
+    },
+    "high": {
+        "center": [{"colossus": (1, 1)}, {"colossus": (1, 1)}, {"colossus": (0, 1)}],
+        "r1": [{"colossus": (1, 1)}, {"colossus": (1, 2)}, {"guardian": (1, 1), "colossus": (1, 1)}],
+        "r2": [{"colossus": (1, 2)}, {"guardian": (0, 1), "colossus": (0, 1)}, {}],
+        "r3": [{}, {"interceptor": (1, 2)}, {"interceptor": (1, 2)}],
+    },
+}
+
+CERBERUS_LEVELS = ("off", "very_low", "low", "mid", "high")
+CERBERUS_LEVEL_LABELS = {"off": "关", "very_low": "很低", "low": "低", "mid": "中", "high": "高"}
 
 SHIELDS: Dict[str, Dict[str, Any]] = {
     "alpha": {
@@ -301,6 +369,8 @@ class Ship:
     shield_regen_ticks: int = 0  # regen shield: ticks until regeneration starts
     speed_mult: float = 1.0     # impulse speed boost while in the impulse phase
     death_order: Optional[int] = None
+    cerberus_type: Optional[str] = None  # cerberus ship kind (players: None)
+    ai_ticks: int = 0
 
 
 @dataclass
@@ -327,9 +397,13 @@ class Game:
         players: Sequence[Any],
         spawn_positions: Optional[Sequence[Tuple[float, float]]] = None,
         rng: Optional[random.Random] = None,
+        cerberus_level: str = "off",
     ) -> None:
         self.ships: Dict[str, Ship] = {}
         self.belts: List[Dict[str, Any]] = generate_belts(rng)
+        self._rng = rng
+        self.cerberus_level = cerberus_level if cerberus_level in CERBERUS_LEVELS else "off"
+        self._cerberus_id = 0
         self.tick = 0
         self.elapsed = 0.0
         self.over = False
@@ -344,6 +418,7 @@ class Game:
         self._missile_id = 0
         self._parked_slots: Dict[Tuple[float, float], List[int]] = {}
         self._spawn(players, spawn_positions)
+        self._spawn_cerberus()
 
     def _spawn(self, players, spawn_positions) -> None:
         ring_centers = sorted(
@@ -370,6 +445,65 @@ class Game:
             if ship.weapon == "pulse":
                 ship.fire_ticks = WEAPONS["pulse"]["interval_ticks"]  # first shot after 12s
             self.ships[ship.id] = ship
+
+    # ---------- cerberus ----------
+
+    def _spawn_cerberus(self) -> None:
+        """Spawn Cerberus per the Blue Star wiki group table for the chosen level.
+
+        Each ring (center / r1 / r2 / r3) picks one variant and spawns its
+        composition once inside a random sector of that ring.
+        """
+        if self.cerberus_level == "off":
+            return
+        rng = self._rng or random
+        groups = CERBERUS_GROUPS[self.cerberus_level]
+        ring_sectors: Dict[int, List[Tuple[int, int]]] = {0: [(0, 0)]}
+        for k in range(1, HEX_RINGS + 1):
+            ring_sectors[k] = [(q, r) for q, r, kk in sector_centers() if kk == k]
+        for ring_key, ring in (("center", 0), ("r1", 1), ("r2", 2), ("r3", 3)):
+            variants = groups[ring_key]
+            variant = rng.choice(variants)
+            if not variant:
+                continue
+            q, r = rng.choice(ring_sectors[ring])
+            cx, cy = hex_center(q, r)
+            for ctype, (lo, hi) in variant.items():
+                for _ in range(rng.randint(lo, hi)):
+                    self._add_cerberus(ctype, cx, cy)
+
+    def _add_cerberus(self, ctype: str, cx: float, cy: float) -> None:
+        cfg = CERBERUS_TYPES[ctype]
+        rng = self._rng or random
+        ang = rng.uniform(0.0, 2.0 * math.pi)
+        rad = rng.uniform(0.0, HEX_EDGE * math.sqrt(3.0) / 2.0)  # inside the hex
+        self._cerberus_id += 1
+        ship = Ship(
+            id=f"c{self._cerberus_id}", player_id=0, name=cfg["label"],
+            weapon=cfg["weapon"], color=CERBERUS_COLOR,
+            x=cx + math.cos(ang) * rad, y=cy + math.sin(ang) * rad,
+            hp=cfg["hp"], max_hp=cfg["hp"],
+        )
+        ship.team = 0
+        ship.cerberus_type = ctype
+        ship.ai_ticks = 0
+        self.ships[ship.id] = ship
+
+    def _ai_cerberus(self, ship: Ship) -> None:
+        """Chase the nearest player; stop and fire once inside weapon range."""
+        ship.ai_ticks -= 1
+        if ship.ai_ticks > 0:
+            return
+        ship.ai_ticks = 20  # re-path every 1s
+        w = WEAPONS[ship.weapon]
+        players = [s for s in self.ships.values() if s.alive and s.player_id != 0]
+        if not players:
+            return
+        nearest = min(players, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        if _dist(ship.x, ship.y, nearest.x, nearest.y) <= w["range"]:
+            ship.waypoints = []
+        else:
+            ship.waypoints = [(nearest.x, nearest.y)]
 
     # ---------- commands ----------
 
@@ -444,6 +578,9 @@ class Game:
         self.tick += 1
         self.elapsed += dt
         for ship in self.ships.values():
+            if ship.alive and ship.cerberus_type:
+                self._ai_cerberus(ship)
+        for ship in self.ships.values():
             if ship.alive:
                 self._move(ship, dt)
         self._update_chain_links()
@@ -504,6 +641,8 @@ class Game:
                 ship.waypoints.pop(0)
                 ship.speed = 0.0  # stop at each waypoint
                 if not ship.waypoints:
+                    if ship.cerberus_type:
+                        return  # cerberus: stop at the waypoint, no parking
                     self._park_ship(ship, tx, ty)
                     ship.heading = math.pi / 4.0  # rest orientation
                 return
@@ -616,9 +755,9 @@ class Game:
             # intercepted when the weapon is idle (no ship target in range)
             tgt = self.ships.get(ship.target_id) if ship.target_id else None
             if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= eff_range:
-                if ship.weapon == "mass_battery":
+                if w["max_targets"] > 1 and "ramp" not in w:
                     targets = self._multi_targets(ship, w)
-                    dmg = w["dps"] * w["interval"] * ship.damage_mult
+                    dmg = (eff_dps if eff_dps is not None else w["dps"]) * w["interval"] * ship.damage_mult
                     for _tid, obj in targets:
                         self._apply_target_damage(ship, obj, dmg)
                 elif ship.weapon == "barrage":
@@ -645,8 +784,8 @@ class Game:
                             dmg = w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base stage
                             self._apply_target_damage(ship, obj, dmg)
                 else:
-                    if ship.weapon == "laser":
-                        dps = self._laser_dps(ship)
+                    if "ramp" in w:
+                        dps = self._ramp_dps(ship.laser_ramp, w["ramp"])
                         dmg = dps * w["interval"] * ship.damage_mult
                         ship.laser_ramp += w["interval"]
                     else:
@@ -735,9 +874,9 @@ class Game:
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any],
                          eff_dps: Optional[float] = None) -> float:
-        if ship.weapon == "laser":
-            return 158.0 * w["interval"] * ship.damage_mult  # base ramp stage
         if ship.weapon == "dual_laser":
+            return w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base ramp stage
+        if "ramp" in w:
             return w["ramp"][0][1] * w["interval"] * ship.damage_mult  # base ramp stage
         return (eff_dps if eff_dps is not None else w["dps"]) * w["interval"] * ship.damage_mult
 
@@ -1050,7 +1189,7 @@ class Game:
                 ship.hp = 0.0
 
     def _check_end(self) -> None:
-        alive = [s for s in self.ships.values() if s.alive]
+        alive = [s for s in self.ships.values() if s.alive and s.player_id != 0]
         if self.elapsed >= MATCH_SECONDS or len(alive) <= 1:
             self.over = True
             self.ranking = self._compute_ranking(alive)
@@ -1064,7 +1203,7 @@ class Game:
                 "hp": round(s.hp, 1),
             })
         dead = sorted(
-            (s for s in self.ships.values() if not s.alive),
+            (s for s in self.ships.values() if not s.alive and s.player_id != 0),
             key=lambda s: -(s.death_order or 0),
         )
         rank = 1
@@ -1125,6 +1264,7 @@ class Game:
                 "chain_mode": s.chain_mode,
                 "chain_links": s.chain_links,
                 "chain_linked_to": s.chain_linked_to,
+                "cerberus_type": s.cerberus_type,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })
@@ -1133,7 +1273,7 @@ class Game:
         return {
             "tick": self.tick,
             "t": round(self.elapsed, 2),
-            "remaining": sum(1 for s in self.ships.values() if s.alive),
+            "remaining": sum(1 for s in self.ships.values() if s.alive and s.player_id != 0),
             "time_left": round(max(0.0, MATCH_SECONDS - self.elapsed), 2),
             "ships": ships,
             "events": events,

@@ -10,13 +10,14 @@ interface LobbyState {
   type: string;
   status: string;
   target_count: number;
+  cerberus_level?: string;
   host_id: number | null;
   players: Array<{ id: number; name: string; weapon: string; shield: string; host: boolean }>;
 }
 
 export class Lobby {
   private onConnectClick?: (url: string, name: string, weapon: string, shield: string) => void;
-  private onStart?: (count: number) => void;
+  private onStart?: (count: number, cerberusLevel: string) => void;
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
   private onShieldChange?: (shield: string) => void;
@@ -29,6 +30,7 @@ export class Lobby {
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
   private targetCount: HTMLSelectElement;
+  private cerberusLevel: HTMLSelectElement;
   private startBtn: HTMLButtonElement;
   private playerList: HTMLUListElement;
   private testWindowBtn: HTMLButtonElement;
@@ -40,7 +42,7 @@ export class Lobby {
     defaultWeapon: string;
     defaultShield: string;
     onConnect?: (url: string, name: string, weapon: string, shield: string) => void;
-    onStart?: (count: number) => void;
+    onStart?: (count: number, cerberusLevel: string) => void;
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
     onShieldChange?: (shield: string) => void;
@@ -53,6 +55,7 @@ export class Lobby {
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
     this.targetCount = $(doc, 'targetCount');
+    this.cerberusLevel = $(doc, 'cerberusLevel');
     this.startBtn = $(doc, 'startBtn');
     this.playerList = $(doc, 'playerList');
     this.testWindowBtn = $(doc, 'testWindowBtn');
@@ -64,6 +67,7 @@ export class Lobby {
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
+      if (WEAPONS[key].hidden) continue;
       const opt = doc.createElement('option');
       opt.value = key;
       opt.textContent = `${WEAPONS[key].label}（15 级）`;
@@ -90,6 +94,15 @@ export class Lobby {
       if (n === 5) opt.selected = true;
       this.targetCount.appendChild(opt);
     }
+    this.cerberusLevel.replaceChildren();
+    for (const [val, label] of [
+      ['off', '关'], ['very_low', '很低'], ['low', '低'], ['mid', '中'], ['high', '高'],
+    ]) {
+      const opt = doc.createElement('option');
+      opt.value = val;
+      opt.textContent = label;
+      this.cerberusLevel.appendChild(opt);
+    }
 
     this.connectBtn.addEventListener('click', () => {
       const url = this.serverAddr.value.trim() || 'ws://localhost:8765';
@@ -102,7 +115,7 @@ export class Lobby {
     });
 
     this.startBtn.addEventListener('click', () => {
-      this.onStart?.(Number(this.targetCount.value));
+      this.onStart?.(Number(this.targetCount.value), this.cerberusLevel.value);
     });
 
     this.testWindowBtn.addEventListener('click', () => {

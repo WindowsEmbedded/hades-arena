@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, WeaponKey } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -104,6 +104,7 @@ interface ShipSnap {
   chain_mode: string;
   chain_links: number;
   chain_linked_to: string | null;
+  cerberus_type?: string | null;
 }
 
 interface ShotEvent {
@@ -215,6 +216,7 @@ interface RenderShip {
   chainMode: string;
   chainLinks: number;
   chainLinkedTo: string | null;
+  cerberusType: string | null;
 }
 
 interface Beam {
@@ -303,6 +305,7 @@ export class GameScreen {
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
   private blastBase: HTMLCanvasElement | null = null;
+  private cerberusSprites: Record<string, HTMLCanvasElement | null> = {};
   private allyBaseBlue: HTMLCanvasElement | null = null;
   private allyBaseRed: HTMLCanvasElement | null = null;
   private allyRingBlue: HTMLCanvasElement | null = null;
@@ -408,6 +411,20 @@ export class GameScreen {
       this.allyRingBlue = tintImage(blastImg, '#80D8FB');
       this.allyRingRed = tintImage(blastImg, '#FF608E');
     };
+    const loadCerb = (key: string, fallback: string) => {
+      const img = new Image();
+      img.onload = () => { this.cerberusSprites[key] = tintImage(img, CERBERUS_COLOR); };
+      img.onerror = () => {
+        const fb = new Image();
+        fb.onload = () => { this.cerberusSprites[key] = tintImage(fb, CERBERUS_COLOR); };
+        fb.src = fallback;
+      };
+      img.src = CERBERUS_TYPES[key]?.sprite || '';
+    };
+    loadCerb('sentinel', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('guardian', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('colossus', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('interceptor', 'img/Fighter_DrkNeb_Cerberus2.png');
   }
 
   // ---------- lifecycle ----------
@@ -786,6 +803,7 @@ export class GameScreen {
           chainMode: s.chain_mode || 'attack',
           chainLinks: s.chain_links || 0,
           chainLinkedTo: s.chain_linked_to || null,
+          cerberusType: s.cerberus_type || null,
         };
         this.ships.set(s.id, rs);
       }
@@ -812,6 +830,7 @@ export class GameScreen {
       rs.chainMode = s.chain_mode || 'attack';
       rs.chainLinks = s.chain_links || 0;
       rs.chainLinkedTo = s.chain_linked_to || null;
+      rs.cerberusType = s.cerberus_type || null;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1059,9 +1078,9 @@ export class GameScreen {
       if (ship.weapon === 'pulse' || ship.weapon === 'dart_launcher' || ship.weapon === 'rocket_launcher') {
         const cd = ship.fireTicks * 0.05;
         this.weaponStatusEl.textContent = cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
-      } else if (ship.weapon === 'laser' || ship.weapon === 'dual_laser') {
+      } else if (ship.weapon === 'laser' || ship.weapon === 'dual_laser' || ship.weapon === 'colossus_laser') {
         const ramp = w.ramp || [];
-        const rampTime = ship.weapon === 'laser' ? ship.laserRamp : Math.max(0, ...ship.dualRamps);
+        const rampTime = ship.weapon === 'dual_laser' ? Math.max(0, ...ship.dualRamps) : ship.laserRamp;
         const stage = ramp.filter(([at]) => rampTime >= at).length;
         this.weaponStatusEl.textContent = `升档 ${stage}/${ramp.length}`;
       } else if (ship.weapon === 'chain_ray') {
@@ -1342,11 +1361,11 @@ export class GameScreen {
   private shipDps(rs: RenderShip): number {
     const w = WEAPONS[rs.weapon as WeaponKey];
     const mult = rs.damageMult || 1;
-    if (rs.weapon === 'laser' || rs.weapon === 'dual_laser') {
+    if (rs.weapon === 'laser' || rs.weapon === 'dual_laser' || rs.weapon === 'colossus_laser') {
       const ramp = w.ramp || [];
-      const rampTime = rs.weapon === 'laser'
-        ? rs.laserRamp
-        : Math.max(0, ...rs.dualRamps);
+      const rampTime = rs.weapon === 'dual_laser'
+        ? Math.max(0, ...rs.dualRamps)
+        : rs.laserRamp;
       return rampDps(rampTime, ramp) * mult;
     }
     if (rs.weapon === 'barrage') {
@@ -1606,7 +1625,9 @@ export class GameScreen {
       const x = this.toScreenX(rs.cx);
       const y = this.toScreenY(rs.cy);
       const own = rs.id === this.myShipId;
-      const sprite = own ? this.spriteBlue : this.spriteRed;
+      const sprite = rs.cerberusType
+        ? (this.cerberusSprites[rs.cerberusType] || null)
+        : (own ? this.spriteBlue : this.spriteRed);
       let topOffset: number;
 
       if (sprite) {

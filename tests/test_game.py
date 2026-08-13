@@ -1483,5 +1483,142 @@ class AllyShieldTest(unittest.TestCase):
         self.assertAlmostEqual(ship1["shield_timer"], 45.0, places=1)
 
 
+class CerberusTest(unittest.TestCase):
+    def test_cerberus_off_and_invalid_level(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        self.assertEqual([s for s in g.ships.values() if s.cerberus_type], [])
+        g2 = game.Game(
+            [SimpleNamespace(id=1, name="A", weapon="battery", shield="none")],
+            spawn_positions=[(0.0, 0.0)], cerberus_level="bogus")
+        self.assertEqual([s for s in g2.ships.values() if s.cerberus_type], [])
+
+    def test_cerberus_spawns_per_level(self):
+        players = [
+            SimpleNamespace(id=1, name="A", weapon="battery", shield="none"),
+            SimpleNamespace(id=2, name="B", weapon="battery", shield="none"),
+        ]
+        for lvl in ("very_low", "low", "mid", "high"):
+            found = False
+            for seed in range(1, 25):
+                g = game.Game(players, spawn_positions=[(0.0, 0.0), (300.0, 0.0)],
+                              rng=random.Random(seed), cerberus_level=lvl)
+                cerbs = [s for s in g.ships.values() if s.cerberus_type]
+                self.assertLessEqual(len(cerbs), 15)
+                for c in cerbs:
+                    self.assertEqual(c.player_id, 0)
+                    self.assertEqual(c.team, 0)
+                    self.assertIn(c.cerberus_type, ("sentinel", "guardian", "colossus", "interceptor"))
+                    self.assertGreater(c.hp, 0)
+                if cerbs:
+                    found = True
+                    break
+            # very_low/mid/high always have a guaranteed spawn; low may roll zero
+            if lvl != "low":
+                self.assertTrue(found, f"{lvl} should always spawn cerberus")
+
+    def test_cerberus_attacks_nearest_player(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        p = g.ships["1"]
+        g._add_cerberus("sentinel", 0.0, 0.0)
+        c = g.ships["c1"]
+        c.x, c.y = 50.0, 0.0
+        for _ in range(10):  # 0.5s: one sentinel shot
+            g.update()
+        self.assertAlmostEqual(p.hp, 10000.0 - 200 * 0.5, places=1)
+        self.assertGreater(c.hp, 0.0)
+
+    def test_cerberus_chases_and_does_not_park(self):
+        g = make_game(["battery", "battery"], positions=[(300.0, 0.0), (-300.0, 0.0)])
+        g._add_cerberus("sentinel", 0.0, 0.0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        for _ in range(2000):  # sentinel (~21 AU/s) crosses the 300 AU gap easily
+            g.update()
+            if not c.alive:
+                break
+        self.assertIsNone(c.parked_at)
+        self.assertFalse(c.waypoints)
+
+    def test_player_weapon_targets_cerberus(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        g._add_cerberus("colossus", 0.0, 0.0)
+        c = g.ships["c1"]
+        c.x, c.y = 50.0, 0.0
+        for _ in range(10):
+            g.update()
+        self.assertLess(c.hp, 15000.0)
+
+    def test_mass_battery_hits_cerberus(self):
+        g = make_game(["mass_battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        p = g.ships["1"]
+        for i in range(2):
+            g._add_cerberus("sentinel", 0.0, 0.0)
+            s = g.ships[f"c{i + 1}"]
+            s.x, s.y = (50.0, 0.0) if i == 0 else (0.0, 50.0)
+        for _ in range(10):
+            g.update()
+        for i in range(1, 3):
+            self.assertLess(g.ships[f"c{i}"].hp, 600.0)
+
+    def test_colossus_laser_ramps(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        p = g.ships["1"]
+        c = game.Ship(id="c1", player_id=0, name="巨像", weapon="colossus_laser",
+                      color="#FEAFCD", x=50.0, y=0.0, hp=15000.0, max_hp=15000.0)
+        c.team = 0
+        c.cerberus_type = "colossus"
+        g.ships["c1"] = c
+        for _ in range(60):  # 3s: stage 0 (60 dps -> 12 per tick)
+            g.update()
+        self.assertAlmostEqual(p.hp, 10000.0 - 15 * 60 * 0.2, delta=5.0)
+        for _ in range(60):  # 3s: stage 1 (150 dps -> 30 per tick)
+            g.update()
+        self.assertAlmostEqual(p.hp, 10000.0 - 15 * 60 * 0.2 - 15 * 150 * 0.2, delta=8.0)
+        for _ in range(60):  # 3s: stage 2 (500 dps -> 100 per tick)
+            g.update()
+        self.assertAlmostEqual(p.hp, 10000.0 - 15 * 60 * 0.2 - 15 * 150 * 0.2 - 15 * 500 * 0.2, delta=15.0)
+
+    def test_interceptor_multi_target(self):
+        g = make_game(["battery", "battery", "battery"], positions=[(0.0, 0.0), (50.0, 0.0), (0.0, 50.0)])
+        c = game.Ship(id="c1", player_id=0, name="拦截者", weapon="interceptor_mbattery",
+                      color="#FEAFCD", x=0.0, y=0.0, hp=4500.0, max_hp=4500.0)
+        c.team = 0
+        c.cerberus_type = "interceptor"
+        g.ships["c1"] = c
+        for _ in range(10):
+            g.update()
+        self.assertEqual(len(g._current_targets(c)), 3)
+        shots = {ev["to"] for ev in g.events if ev["kind"] == "shot" and ev["from"] == "c1"}
+        self.assertEqual(shots, {"1", "2", "3"})
+
+    def test_cerberus_not_counted_in_remaining_and_end(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
+        g._add_cerberus("sentinel", 0.0, 0.0)
+        c = g.ships["c1"]
+        c.x, c.y = 200.0, 0.0
+        g.ships["2"].hp = -1.0
+        for _ in range(2):
+            g.update()
+        self.assertTrue(g.over)
+        self.assertEqual(g.snapshot()["remaining"], 1)
+        self.assertFalse(any(r["player_id"] == 0 for r in g.ranking))
+
+    def test_cerberus_killed_by_circle(self):
+        g = make_game(["battery"], positions=[(0.0, 0.0)])
+        g._add_cerberus("sentinel", 0.0, 0.0)
+        c = g.ships["c1"]
+        c.x, c.y = 99999.0, 0.0
+        g._apply_circle()
+        self.assertEqual(c.hp, 0.0)
+
+    def test_cerberus_snapshot(self):
+        g = make_game(["battery"], positions=[(0.0, 0.0)])
+        g._add_cerberus("sentinel", 0.0, 0.0)
+        snap = g.snapshot()
+        cerb = next(s for s in snap["ships"] if s["id"] == "c1")
+        self.assertEqual(cerb["player_id"], 0)
+        self.assertEqual(cerb["cerberus_type"], "sentinel")
+
+
 if __name__ == "__main__":
     unittest.main()

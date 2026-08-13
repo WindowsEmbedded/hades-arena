@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -29,6 +29,7 @@ export const WEAPONS: Record<WeaponKey, {
   linkDpsPct?: number;
   linkRangePerLink?: number;
   maxLinks?: number;
+  hidden?: boolean;
 }> = {
   battery: {
     label: '火炮',
@@ -110,7 +111,32 @@ export const WEAPONS: Record<WeaponKey, {
     linkRangePerLink: 32,
     maxLinks: 2,
   },
+  sentinel_battery: {
+    label: '哨兵火炮', hidden: true,
+    dps: 200, range: 120, interval: 0.5, maxTargets: 1,
+  },
+  guardian_battery: {
+    label: '守卫火炮', hidden: true,
+    dps: 50, range: 120, interval: 0.5, maxTargets: 1,
+  },
+  colossus_laser: {
+    label: '巨像激光', hidden: true,
+    range: 120, interval: 0.2, maxTargets: 1,
+    ramp: [[0, 60], [3, 150], [6, 500]],
+  },
+  interceptor_mbattery: {
+    label: '拦截者多管', hidden: true,
+    dps: 90, range: 120, interval: 0.5, maxTargets: 4,
+  },
 };
+
+export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> = {
+  sentinel: { label: '哨兵', sprite: 'img/cerberus/Sentinel.png' },
+  guardian: { label: '守卫', sprite: 'img/cerberus/Guardian.png' },
+  colossus: { label: '巨像', sprite: 'img/cerberus/Colossus.png' },
+  interceptor: { label: '拦截者', sprite: 'img/cerberus/Interceptor.png' },
+};
+export const CERBERUS_COLOR = '#FEAFCD';
 
 export const WEAPON_KEYS = Object.keys(WEAPONS) as WeaponKey[];
 
