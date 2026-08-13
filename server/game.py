@@ -680,7 +680,8 @@ class Game:
         self.events.append({"kind": "missile_hit", "x": ms.dest_x, "y": ms.dest_y,
                             "weapon": ms.weapon, "from": ms.from_id})
         for ship in self.ships.values():
-            if ship.alive and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast:
+            if (ship.alive and ship.id != ms.from_id
+                    and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast):
                 self._apply_damage(ship, ms.damage)
 
     def _destroy_missile(self, ms: Missile, shooter: Ship) -> None:
@@ -688,7 +689,8 @@ class Game:
                             "weapon": ms.weapon})
         if ms.suppression_damage > 0:
             for ship in self.ships.values():
-                if ship.alive and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast:
+                if (ship.alive and ship.id != ms.from_id
+                        and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast):
                     self._apply_damage(ship, ms.suppression_damage)
 
     def _update_shields(self, dt: float) -> None:

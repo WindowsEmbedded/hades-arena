@@ -662,6 +662,25 @@ class MissileTest(unittest.TestCase):
         g._destroy_missile(ms, g.ships["2"])
         self.assertAlmostEqual(g.ships["1"].hp, 10000.0 - 2500.0)
 
+    def test_rocket_explosion_does_not_hurt_owner(self):
+        g = make_game(["rocket_launcher", "battery"], positions=[(100.0, 0.0), (200.0, 0.0)])
+        ms = game.Missile(id=1, from_id="1", x=200.0, y=0.0, dest_x=200.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0,
+                          blast=120.0, hp=1000.0)
+        g._explode_missile(ms)
+        self.assertEqual(g.ships["1"].hp, 10000.0)                 # owner in blast range: untouched
+        self.assertAlmostEqual(g.ships["2"].hp, 10000.0 - 9850.0)  # enemy ship takes the blast
+
+    def test_rocket_suppression_does_not_hurt_owner(self):
+        g = make_game(["battery", "rocket_launcher"], positions=[(0.0, 0.0), (50.0, 0.0)])
+        ms = game.Missile(id=1, from_id="2", x=0.0, y=0.0, dest_x=0.0, dest_y=50.0,
+                          weapon="rocket_launcher", speed=250.0, damage=9850.0,
+                          blast=120.0, hp=1000.0, suppression_damage=2500.0,
+                          suppression_blast=80.0)
+        g._destroy_missile(ms, g.ships["1"])
+        self.assertEqual(g.ships["2"].hp, 10000.0)                 # owner in suppression range: untouched
+        self.assertAlmostEqual(g.ships["1"].hp, 10000.0 - 2500.0)  # destroyer still takes suppression
+
 
 class MovementSpeedTest(unittest.TestCase):
     def test_crossing_the_map_takes_about_90s(self):
