@@ -85,6 +85,10 @@
     #hudLeft { display: flex; flex-direction: column; justify-content: center; min-width: 112px; }
     #shipTitle { font-size: 13px; font-weight: 700; color: #eaf2fb; letter-spacing: 1px; }
     #shipStatus { font-size: 12px; color: #9fd4f2; white-space: nowrap; margin-top: 2px; }
+    #statusRow { display: flex; align-items: center; gap: 8px; }
+    #tpBar { position: relative; width: 130px; height: 14px; background: rgba(255,255,255,0.14); border-radius: 7px; display: none; overflow: hidden; flex-shrink: 0; }
+    #tpFill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #4da3ff; border-radius: 7px; }
+    #tpSec { position: absolute; left: 5px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 10px; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,0.8); }
     .modIcon .sq.clickable { cursor: pointer; }
     .modIcon .sq img { max-width: 30px; max-height: 30px; width: auto; height: auto; object-fit: contain; }
     .modIcon .st { font-size: 11px; color: #cfe4f5; margin-top: 3px; height: 15px; white-space: nowrap; }
@@ -215,7 +219,10 @@
       <div id="hudPanel">
         <div id="hudLeft">
           <div id="shipTitle">战斗舰</div>
-          <div id="shipStatus"></div>
+          <div id="statusRow">
+            <div id="shipStatus"></div>
+            <div id="tpBar"><div id="tpFill"></div><span id="tpSec"></span></div>
+          </div>
         </div>
         <div id="dualBar">
           <div id="shieldTrack"><div id="shieldSeg"></div></div>

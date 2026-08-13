@@ -1989,6 +1989,18 @@ class CombatModuleTest(unittest.TestCase):
         self.assertAlmostEqual(a.x, 500.0, places=1)
         self.assertIsNotNone(a.parked_at)
 
+    def test_teleport_prep_immobilizes_and_cancels_route(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["teleport"], []])
+        a = g.ships["1"]
+        a.waypoints = [(200.0, 0.0)]
+        g.activate_module("1", "teleport")
+        self.assertEqual(a.waypoints, [])  # the old route becomes invalid
+        a.waypoints = [(100.0, 0.0)]
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(a.x, 0.0, places=1)  # completely stationary during prep
+
     def test_teleport_fails_without_target(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
                                   [["teleport"], []])

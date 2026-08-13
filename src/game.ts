@@ -321,6 +321,9 @@ export class GameScreen {
   private yesBtnEl: HTMLButtonElement;
   private noBtnEl: HTMLButtonElement;
   private shipStatusEl: HTMLDivElement;
+  private tpBarEl: HTMLDivElement;
+  private tpFillEl: HTMLDivElement;
+  private tpSecEl: HTMLSpanElement;
   private hintEl: HTMLDivElement;
   private spriteBlue: HTMLCanvasElement | null = null;
   private spriteRed: HTMLCanvasElement | null = null;
@@ -367,6 +370,9 @@ export class GameScreen {
     this.yesBtnEl = doc.getElementById('yesBtn') as HTMLButtonElement;
     this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
     this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
+    this.tpBarEl = doc.getElementById('tpBar') as HTMLDivElement;
+    this.tpFillEl = doc.getElementById('tpFill') as HTMLDivElement;
+    this.tpSecEl = doc.getElementById('tpSec') as HTMLSpanElement;
     this.shipTitleEl = doc.getElementById('shipTitle') as HTMLDivElement;
     this.hudPanelEl = doc.getElementById('hudPanel') as HTMLDivElement;
     this.detailPanelEl = doc.getElementById('detailPanel') as HTMLDivElement;
@@ -1179,6 +1185,7 @@ export class GameScreen {
       this.moduleIconsEl.style.display = 'none';
       this.sailBtnEl.style.visibility = 'hidden';
       this.confirmRowEl.style.display = 'none';
+      this.tpBarEl.style.display = 'none';
       this.detailMode = false;
       this.detailPanelEl.hidden = true;
       return;
@@ -1191,12 +1198,25 @@ export class GameScreen {
       this.shipStatusEl.textContent = (shown.ms.emp_ticks || 0) > 0
         ? `已瘫痪 ${((shown.ms.emp_ticks || 0) * 0.05).toFixed(1)}s`
         : '飞向目标';
+      this.tpBarEl.style.display = 'none';
     } else {
       const ship = shown.ship;
       this.shipTitleEl.textContent = ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
+      const ownPrep = ship.id === this.myShipId && ship.teleportPhase === 'prep';
       this.shipStatusEl.textContent = ship.empTicks > 0
         ? `已瘫痪 ${(ship.empTicks * 0.05).toFixed(1)}s`
-        : this.shipStatusText(ship);
+        : ownPrep
+          ? '正在激活瞬间传送'
+          : this.shipStatusText(ship);
+      if (ownPrep) {
+        const left = Math.max(0, ship.teleportTicks); // snapshot already sends seconds
+        const total = COMBAT_MODULES.teleport.prep || 5;
+        this.tpFillEl.style.width = `${Math.max(0, Math.min(100, left / total * 100)).toFixed(1)}%`;
+        this.tpSecEl.textContent = `${left.toFixed(1)}秒`;
+        this.tpBarEl.style.display = 'block';
+      } else {
+        this.tpBarEl.style.display = 'none';
+      }
     }
     if (this.detailMode) this.updateDetailPanel();
     // sail/confirm only apply to the own ship

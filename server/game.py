@@ -882,9 +882,10 @@ class Game:
         ship.heading = math.pi / 4.0  # rest orientation
 
     def _move(self, ship: Ship, dt: float) -> None:
-        if ship.emp_ticks > 0 or ship.fortify_ticks > 0:
+        if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
+                or ship.teleport_phase == "prep"):
             ship.speed = 0.0
-            return  # disabled by EMP or immobilized by Fortify
+            return  # disabled/immobilized or charging the teleport
         if ship.waypoints:
             tx, ty = ship.waypoints[0]
             dx, dy = tx - ship.x, ty - ship.y
@@ -1447,6 +1448,8 @@ class Game:
             ship.teleport_ticks = round(cfg["prep"] / TICK_DT)
             ship.teleport_cd_ticks = round(cfg["recharge"] / TICK_DT)
             ship.teleport_target = None
+            ship.waypoints = []  # the old route becomes invalid
+            ship.speed = 0.0
             return True
         return False
 
