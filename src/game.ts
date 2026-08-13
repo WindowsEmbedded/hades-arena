@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, WeaponKey } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -32,6 +32,28 @@ function rampDps(t: number, ramp: Array<[number, number]>): number {
   return dps;
 }
 
+function dominantColor(img: HTMLImageElement): string {
+  const c = document.createElement('canvas');
+  c.width = img.width;
+  c.height = img.height;
+  const ctx = c.getContext('2d')!;
+  ctx.drawImage(img, 0, 0);
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < d.length; i += 4) {
+    if (d[i + 3] < 40) continue;
+    const key = `${d[i] >> 3},${d[i + 1] >> 3},${d[i + 2] >> 3}`;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  let best = '31,31,31';
+  let bestN = 0;
+  for (const [k, n] of counts) {
+    if (n > bestN) { bestN = n; best = k; }
+  }
+  const [r, g, b] = best.split(',').map(Number);
+  return `rgb(${r * 8 + 4},${g * 8 + 4},${b * 8 + 4})`;
+}
+
 // small constant correction for the sprite nose direction (degrees), tunable
 const SPRITE_TILT_RAD = 0;
 
@@ -61,6 +83,7 @@ interface ShipSnap {
   shield: string;
   shield_phase: string;
   shield_timer: number;
+  shield_hp: number;
 }
 
 interface ShotEvent {
@@ -166,6 +189,7 @@ interface RenderShip {
   shieldType: string;
   shieldPhase: string;
   shieldTimer: number;
+  shieldHp: number;
 }
 
 interface Beam {
@@ -222,8 +246,14 @@ export class GameScreen {
   private running = false;
   private overlayEl: HTMLDivElement;
   private rankingEl: HTMLDivElement;
-  private hudLeft: HTMLDivElement;
   private hudRight: HTMLDivElement;
+  private moduleIconsEl: HTMLDivElement;
+  private hpSeg: HTMLDivElement;
+  private hpText: HTMLSpanElement;
+  private shieldSeg: HTMLDivElement;
+  private shieldStatusEl: HTMLSpanElement | null = null;
+  private shieldSquareEl: HTMLDivElement | null = null;
+  private iconsBuilt = false;
   private selHintEl: HTMLDivElement;
   private spriteBlue: HTMLCanvasElement | null = null;
   private spriteRed: HTMLCanvasElement | null = null;
@@ -250,8 +280,11 @@ export class GameScreen {
     this.remaining = opts.players.length;
     this.overlayEl = doc.getElementById('overlay') as HTMLDivElement;
     this.rankingEl = doc.getElementById('ranking') as HTMLDivElement;
-    this.hudLeft = doc.getElementById('hudLeft') as HTMLDivElement;
     this.hudRight = doc.getElementById('hudRight') as HTMLDivElement;
+    this.moduleIconsEl = doc.getElementById('moduleIcons') as HTMLDivElement;
+    this.hpSeg = doc.getElementById('hpSeg') as HTMLDivElement;
+    this.hpText = doc.getElementById('hpText') as HTMLSpanElement;
+    this.shieldSeg = doc.getElementById('shieldSeg') as HTMLDivElement;
     this.selHintEl = doc.getElementById('selHint') as HTMLDivElement;
 
     window.addEventListener('resize', this.resize);
@@ -568,6 +601,7 @@ export class GameScreen {
           shieldType: s.shield || 'none',
           shieldPhase: s.shield_phase || 'ready',
           shieldTimer: s.shield_timer || 0,
+          shieldHp: s.shield_hp || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -588,6 +622,7 @@ export class GameScreen {
       rs.shieldType = s.shield || 'none';
       rs.shieldPhase = s.shield_phase || 'ready';
       rs.shieldTimer = s.shield_timer || 0;
+      rs.shieldHp = s.shield_hp || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -628,65 +663,43 @@ export class GameScreen {
     this.updateHud();
   }
 
+  private buildModuleIcons(): void {
+    const me = this.ships.get(this.myShipId);
+    if (!me) return;
+    this.iconsBuilt = true;
+    const container = this.moduleIconsEl;
+    container.replaceChildren();
+    const keys: string[] = [me.weapon];
+    if (me.shieldType && me.shieldType !== 'none') keys.push(me.shieldType);
+    for (const key of keys) {
+      const wrap = document.createElement('div');
+      wrap.className = 'modIcon';
+      const sq = document.createElement('div');
+      sq.className = 'sq';
+      const img = document.createElement('img');
+      img.src = MODULE_ICONS[key] || '';
+      img.alt = key;
+      sq.appendChild(img);
+      wrap.appendChild(sq);
+      if (me.shieldType !== 'none' && key === me.shieldType) {
+        sq.classList.add('clickable');
+        sq.addEventListener('click', () => this.send({ type: 'activate_shield' }));
+        const st = document.createElement('span');
+        st.className = 'st';
+        wrap.appendChild(st);
+        this.shieldStatusEl = st;
+        this.shieldSquareEl = sq;
+      }
+      container.appendChild(wrap);
+      img.onload = () => {
+        sq.style.background = dominantColor(img);
+      };
+    }
+  }
+
   private updateHud(): void {
     const me = this.ships.get(this.myShipId);
-    const hpLine = me && me.alive
-      ? `生命 ${Math.ceil(me.hp)} / ${me.maxHp}`
-      : '已被摧毁';
-    const weapon = me && me.alive ? WEAPONS[me.weapon as WeaponKey] : null;
-    let weaponLine = weapon ? `<br>${weapon.label} · 射程 ${weapon.range} AU` : '';
-    if (me && me.alive && weapon) {
-      const w = weapon;
-      const mult = me.damageMult || 1;
-      if (me.weapon === 'laser' || me.weapon === 'dual_laser') {
-        const ramp = w.ramp || [];
-        const rampTime = me.weapon === 'laser'
-          ? me.laserRamp
-          : Math.max(0, ...me.dualRamps);
-        const dps = rampDps(rampTime, ramp) * mult;
-        const stage = ramp.filter(([at]) => rampTime >= at).length;
-        weaponLine += `<br>升档 ${stage}/${ramp.length} · ${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(1)}`;
-      } else if (me.weapon === 'barrage') {
-        let extras = 0;
-        if (w.addDpsPerTarget && w.maxExtraTargets) {
-          for (const rs of this.ships.values()) {
-            if (!rs.alive || rs.playerId === me.playerId || rs.id === me.targetId) continue;
-            if (Math.hypot(rs.cx - me.cx, rs.cy - me.cy) <= w.range) extras++;
-          }
-          extras = Math.min(w.maxExtraTargets, extras);
-        }
-        const dps = ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
-        const perShot = dps * w.interval;
-        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${perShot.toFixed(0)}（额外敌舰 ${extras}/${w.maxExtraTargets}）`;
-      } else if (me.weapon === 'battery' || me.weapon === 'pulse') {
-        const dps = (w.dps || 0) * mult;
-        const cd = me.weapon === 'pulse' ? ` · 剩余 ${(me.fireTicks * 0.05).toFixed(1)}s` : '';
-        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}${cd}`;
-      } else if (me.weapon === 'mass_battery') {
-        const dps = (w.dps || 0) * mult;
-        weaponLine += `<br>${dps.toFixed(0)} DPS · 单次 ${(dps * w.interval).toFixed(0)}/目标 × 最多 ${w.maxTargets}`;
-      }
-    }
-    let shieldLine = '';
-    if (me && me.alive && me.shieldType !== 'none') {
-      const st = me.shieldPhase === 'impulse'
-        ? `脉冲 ${me.shieldTimer.toFixed(1)}s`
-        : me.shieldPhase === 'active'
-          ? `激活 ${me.shieldTimer.toFixed(1)}s`
-          : me.shieldPhase === 'cooling'
-            ? `冷却 ${me.shieldTimer.toFixed(1)}s`
-            : '可用（Ctrl+S）';
-      shieldLine = `<br>护盾 ${st}`;
-    }
-    let travelLine = '';
-    if (me && me.alive && me.waypoints.length > 0) {
-      let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;
-      for (let i = 1; i < me.waypoints.length; i++) {
-        remain += Math.hypot(me.waypoints[i][0] - me.waypoints[i - 1][0], me.waypoints[i][1] - me.waypoints[i - 1][1]) / SHIP.speed;
-      }
-      travelLine = `<br>到达剩余 ${remain.toFixed(1)}s`;
-    }
-    this.hudLeft.innerHTML = `剩余玩家 ${this.remaining} / ${this.totalPlayers}<br>${hpLine}${weaponLine}${shieldLine}${travelLine}`;
+    // top-right: shrink countdown + match time
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
     let countdown = '';
@@ -696,6 +709,50 @@ export class GameScreen {
       countdown = `缩圈 ${txt}s`;
     }
     this.hudRight.innerHTML = `${countdown}<br><span style="opacity:.6;font-size:12px">${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span>`;
+    // bottom panel: dual bar (HP green + shield blue) + module icons
+    if (!me || !me.alive) {
+      this.hpSeg.style.width = '0%';
+      this.shieldSeg.style.width = '0%';
+      this.hpText.textContent = '';
+      if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
+      if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '0.5';
+      return;
+    }
+    if (!this.iconsBuilt) this.buildModuleIcons();
+    const hpRatio = Math.max(0, Math.min(1, me.hp / me.maxHp));
+    this.hpSeg.style.width = `${(hpRatio * 100).toFixed(1)}%`;
+    this.hpText.textContent = `${Math.ceil(me.hp)}/${me.maxHp}`;
+    let shieldRatio = 0;
+    let shieldStatus = '';
+    let dim = 1;
+    if (me.shieldType === 'alpha') {
+      if (me.shieldPhase === 'active') {
+        shieldRatio = 1;
+        shieldStatus = `激活 ${me.shieldTimer.toFixed(1)}s`;
+      } else if (me.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${me.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = '可用（点击激活）';
+      }
+    } else if (me.shieldType === 'impulse') {
+      const strength = SHIELDS.impulse.strength || 6390;
+      if (me.shieldPhase === 'impulse' || me.shieldPhase === 'active') {
+        shieldRatio = Math.max(0, Math.min(1, me.shieldHp / strength));
+        shieldStatus = me.shieldPhase === 'impulse'
+          ? `脉冲 ${me.shieldTimer.toFixed(1)}s`
+          : `激活 ${me.shieldTimer.toFixed(1)}s`;
+      } else if (me.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${me.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = '可用（点击激活）';
+      }
+    }
+    const shieldWidth = Math.min(shieldRatio, Math.max(0, 1 - hpRatio)) * 100;
+    this.shieldSeg.style.width = `${shieldWidth.toFixed(1)}%`;
+    if (this.shieldStatusEl) this.shieldStatusEl.textContent = shieldStatus;
+    if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(dim);
   }
 
   showGameOver(ranking: RankingRow[]): void {

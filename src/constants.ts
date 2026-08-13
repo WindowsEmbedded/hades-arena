@@ -93,10 +93,23 @@ export const COLORS = [
   '#a855f7', '#14b8a6', '#f97316', '#ec4899',
 ];
 
-export const SHIELDS: Record<string, { label: string; range?: number }> = {
+export const SHIELDS: Record<string, { label: string; range?: number; strength?: number }> = {
   none: { label: '无护盾' },
   alpha: { label: '阿尔法护盾' },
-  impulse: { label: '脉冲护盾', range: 80 },
+  impulse: { label: '脉冲护盾', range: 80, strength: 6390 },
+};
+
+export const MODULE_ICONS: Record<string, string> = {
+  battery: 'img/Mod_Battery_Icon.png',
+  mass_battery: 'img/Mod_MassBattery_Icon.png',
+  laser: 'img/Mod_Laser_Icon.png',
+  barrage: 'img/Mod_Barrage_Icon.png',
+  dual_laser: 'img/Mod_DualLaser_Icon.png',
+  pulse: 'img/Mod_Pulse_Icon.png',
+  dart_launcher: 'img/Mod_DartLauncher_Icon.png',
+  rocket_launcher: 'img/Mod_BomberRocket_Icon.png',
+  alpha: 'img/Mod_AlphaShield_Icon.png',
+  impulse: 'img/Mod_ImpulseShield_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;
