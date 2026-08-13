@@ -1691,6 +1691,32 @@ class CerberusTest(unittest.TestCase):
             g.update()
         self.assertEqual(c.waypoints, wps)  # still waiting
 
+    def test_cerberus_finishes_sail_after_player_leaves(self):
+        g = make_game(["battery", "battery"], positions=[(150.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        p = g.ships["1"]
+        p.parked_at = (150.0, 0.0)
+        p.x, p.y = 150.0, -35.0
+        for _ in range(20):  # cerberus is sailing toward the parked belt
+            g.update()
+        self.assertTrue(c.waypoints)
+        # the player leaves the cerberus's home sector mid-sail
+        p.x, p.y = 300.0, 0.0
+        p.parked_at = None
+        wps = list(c.waypoints)
+        for _ in range(5):
+            g.update()
+        self.assertEqual(c.waypoints, wps)  # the sail is not interrupted
+        for _ in range(300):  # let the sail finish
+            g.update()
+            if not c.waypoints:
+                break
+        self.assertFalse(c.cerberus_awake)
+        self.assertEqual(c.waypoints, [])
+        self.assertGreater(c.x, 100.0)  # it reached the goal area, then stood by
+
     def test_no_interceptor_in_player_spawn_sector(self):
         players = [SimpleNamespace(id=1, name="A", weapon="battery", shield="none")]
         for seed in range(1, 12):

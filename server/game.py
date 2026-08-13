@@ -536,8 +536,7 @@ class Game:
         if not targets:
             ship.cerberus_awake = False
             ship.cerberus_pause_ticks = 0
-            ship.waypoints = []
-            return
+            return  # stand by, but never interrupt an in-progress sail
         ship.cerberus_awake = True
         if ship.waypoints:
             return  # finish the current sail first; never interrupt it
