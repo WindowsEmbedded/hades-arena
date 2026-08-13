@@ -194,6 +194,14 @@ export const MODULE_ICONS: Record<string, string> = {
   chain_ray_unlinked: 'img/Mod_ChainRayUnlinked_Icon.png',
   blast: 'img/Mod_BlastShield_Icon.png',
   ally: 'img/Mod_AreaShield_Icon.png',
+  // Cerberus weapon icons (wiki module icons)
+  sentinel_battery: 'img/Mod_Battery_Icon.png',
+  guardian_battery: 'img/Mod_Battery_Icon.png',
+  colossus_laser: 'img/Mod_Laser_Icon.png',
+  interceptor_mbattery: 'img/Mod_MassBattery_Icon.png',
+  bomber_launcher: 'img/Mod_BomberRocket_Icon.png',
+  phoenix_dual_laser: 'img/Mod_DualLaser_Icon.png',
+  storm_darts: 'img/Mod_DartLauncher_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;
