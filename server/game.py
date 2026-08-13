@@ -371,6 +371,8 @@ class Ship:
     death_order: Optional[int] = None
     cerberus_type: Optional[str] = None  # cerberus ship kind (players: None)
     ai_ticks: int = 0
+    cerberus_sector: Optional[Tuple[int, int]] = None  # home sector for activation
+    cerberus_awake: bool = False  # chases only while a player is in its home sector
 
 
 @dataclass
@@ -463,16 +465,17 @@ class Game:
             ring_sectors[k] = [(q, r) for q, r, kk in sector_centers() if kk == k]
         for ring_key, ring in (("center", 0), ("r1", 1), ("r2", 2), ("r3", 3)):
             variants = groups[ring_key]
-            variant = rng.choice(variants)
-            if not variant:
-                continue
-            q, r = rng.choice(ring_sectors[ring])
-            cx, cy = hex_center(q, r)
-            for ctype, (lo, hi) in variant.items():
-                for _ in range(rng.randint(lo, hi)):
-                    self._add_cerberus(ctype, cx, cy)
+            for q, r in ring_sectors[ring]:
+                variant = rng.choice(variants)
+                if not variant:
+                    continue
+                cx, cy = hex_center(q, r)
+                for ctype, (lo, hi) in variant.items():
+                    for _ in range(rng.randint(lo, hi)):
+                        self._add_cerberus(ctype, cx, cy, q, r)
 
-    def _add_cerberus(self, ctype: str, cx: float, cy: float) -> None:
+    def _add_cerberus(self, ctype: str, cx: float, cy: float,
+                      q: int, r: int) -> None:
         cfg = CERBERUS_TYPES[ctype]
         rng = self._rng or random
         ang = rng.uniform(0.0, 2.0 * math.pi)
@@ -487,23 +490,59 @@ class Game:
         ship.team = 0
         ship.cerberus_type = ctype
         ship.ai_ticks = 0
+        ship.cerberus_sector = (q, r)
         self.ships[ship.id] = ship
 
+    def _sector_of(self, x: float, y: float) -> Optional[Tuple[int, int]]:
+        """Nearest sector center is a good enough hex membership test."""
+        best: Optional[Tuple[int, int]] = None
+        best_d: Optional[float] = None
+        for q, r, _k in sector_centers():
+            cx, cy = hex_center(q, r)
+            d = _dist(x, y, cx, cy)
+            if best_d is None or d < best_d:
+                best, best_d = (q, r), d
+        return best
+
+    def _cerberus_goal(self, target: Ship) -> Tuple[float, float]:
+        """Chase destination: the target's docking belt, its sailing destination,
+        or the belt nearest to the target."""
+        if target.parked_at is not None:
+            return target.parked_at
+        if target.waypoints:
+            return target.waypoints[-1]
+        belts = [b for b in self.belts if not b.get("hidden")]
+        if belts:
+            best = min(belts, key=lambda b: _dist(target.x, target.y, b["x"], b["y"]))
+            return best["x"], best["y"]
+        return target.x, target.y
+
     def _ai_cerberus(self, ship: Ship) -> None:
-        """Chase the nearest player; stop and fire once inside weapon range."""
+        """Chase while a player is in the home sector, then stand by.
+
+        The chase goal is the target's docking belt (or its sailing destination);
+        once every player leaves the home sector the cerberus stops caring.
+        """
+        home = ship.cerberus_sector
+        targets = [
+            s for s in self.ships.values()
+            if s.alive and s.player_id != 0 and self._sector_of(s.x, s.y) == home
+        ]
+        if not targets:
+            ship.cerberus_awake = False
+            ship.waypoints = []
+            return
+        ship.cerberus_awake = True
         ship.ai_ticks -= 1
         if ship.ai_ticks > 0:
             return
         ship.ai_ticks = 20  # re-path every 1s
         w = WEAPONS[ship.weapon]
-        players = [s for s in self.ships.values() if s.alive and s.player_id != 0]
-        if not players:
-            return
-        nearest = min(players, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
-        if _dist(ship.x, ship.y, nearest.x, nearest.y) <= w["range"]:
+        target = min(targets, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        if _dist(ship.x, ship.y, target.x, target.y) <= w["range"]:
             ship.waypoints = []
-        else:
-            ship.waypoints = [(nearest.x, nearest.y)]
+            return
+        ship.waypoints = [self._cerberus_goal(target)]
 
     # ---------- commands ----------
 
@@ -700,6 +739,8 @@ class Game:
         return dps, rng
 
     def _combat(self, ship: Ship, dt: float) -> None:
+        if ship.cerberus_type and not ship.cerberus_awake:
+            return  # dormant until a player arrives in its home sector
         w = WEAPONS[ship.weapon]
         eff_range = w["range"]
         eff_dps: Optional[float] = w.get("dps")

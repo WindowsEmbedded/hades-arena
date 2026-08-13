@@ -1503,7 +1503,7 @@ class CerberusTest(unittest.TestCase):
                 g = game.Game(players, spawn_positions=[(0.0, 0.0), (300.0, 0.0)],
                               rng=random.Random(seed), cerberus_level=lvl)
                 cerbs = [s for s in g.ships.values() if s.cerberus_type]
-                self.assertLessEqual(len(cerbs), 15)
+                self.assertLessEqual(len(cerbs), 100)
                 for c in cerbs:
                     self.assertEqual(c.player_id, 0)
                     self.assertEqual(c.team, 0)
@@ -1519,7 +1519,7 @@ class CerberusTest(unittest.TestCase):
     def test_cerberus_attacks_nearest_player(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
         p = g.ships["1"]
-        g._add_cerberus("sentinel", 0.0, 0.0)
+        g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 50.0, 0.0
         for _ in range(10):  # 0.5s: one sentinel shot
@@ -1527,21 +1527,65 @@ class CerberusTest(unittest.TestCase):
         self.assertAlmostEqual(p.hp, 10000.0 - 200 * 0.5, places=1)
         self.assertGreater(c.hp, 0.0)
 
-    def test_cerberus_chases_and_does_not_park(self):
-        g = make_game(["battery", "battery"], positions=[(300.0, 0.0), (-300.0, 0.0)])
-        g._add_cerberus("sentinel", 0.0, 0.0)
+    def test_cerberus_chases_target_destination(self):
+        g = make_game(["battery", "battery"], positions=[(150.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 0.0, 0.0
-        for _ in range(2000):  # sentinel (~21 AU/s) crosses the 300 AU gap easily
+        p = g.ships["1"]
+        p.waypoints = [(100.0, 0.0)]
+        self.assertEqual(g._cerberus_goal(p), (100.0, 0.0))  # final destination
+        for _ in range(3):
             g.update()
-            if not c.alive:
-                break
+        self.assertTrue(c.cerberus_awake)
+        self.assertEqual(c.waypoints, [(100.0, 0.0)])  # sailing to the destination
+        self.assertGreater(c.x, 0.0)
         self.assertIsNone(c.parked_at)
-        self.assertFalse(c.waypoints)
+
+    def test_cerberus_goal_parked_belt_and_nearest_belt(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 200.0)])
+        p = g.ships["1"]
+        p.parked_at = (60.0, -40.0)
+        self.assertEqual(g._cerberus_goal(p), (60.0, -40.0))  # docking belt
+        p.parked_at = None
+        p.waypoints = [(80.0, 0.0), (120.0, 30.0)]
+        self.assertEqual(g._cerberus_goal(p), (120.0, 30.0))  # final destination
+        p.waypoints = []
+        gx, gy = g._cerberus_goal(p)
+        self.assertTrue(any(math.hypot(gx - b["x"], gy - b["y"]) < 0.01 for b in g.belts))
+
+    def test_cerberus_dormant_until_player_in_sector(self):
+        g = make_game(["battery", "battery"], positions=[(300.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        for _ in range(10):
+            g.update()
+        self.assertFalse(c.cerberus_awake)
+        self.assertEqual((round(c.x, 3), round(c.y, 3)), (0.0, 0.0))  # did not move
+        self.assertEqual(g.ships["1"].hp, 10000.0)  # no attack while dormant
+        g.ships["1"].x, g.ships["1"].y = 100.0, 0.0  # enter the center sector
+        for _ in range(10):
+            g.update()
+        self.assertTrue(c.cerberus_awake)
+
+    def test_cerberus_stops_when_player_leaves_sector(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
+        c = g.ships["c1"]
+        c.x, c.y = 0.0, 0.0
+        for _ in range(5):
+            g.update()
+        self.assertTrue(c.cerberus_awake)
+        g.ships["1"].x, g.ships["1"].y = 300.0, 0.0  # leave the center sector
+        for _ in range(5):
+            g.update()
+        self.assertFalse(c.cerberus_awake)
+        self.assertEqual(c.waypoints, [])
 
     def test_player_weapon_targets_cerberus(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
-        g._add_cerberus("colossus", 0.0, 0.0)
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 50.0, 0.0
         for _ in range(10):
@@ -1552,7 +1596,7 @@ class CerberusTest(unittest.TestCase):
         g = make_game(["mass_battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
         p = g.ships["1"]
         for i in range(2):
-            g._add_cerberus("sentinel", 0.0, 0.0)
+            g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
             s = g.ships[f"c{i + 1}"]
             s.x, s.y = (50.0, 0.0) if i == 0 else (0.0, 50.0)
         for _ in range(10):
@@ -1567,6 +1611,7 @@ class CerberusTest(unittest.TestCase):
                       color="#FEAFCD", x=50.0, y=0.0, hp=15000.0, max_hp=15000.0)
         c.team = 0
         c.cerberus_type = "colossus"
+        c.cerberus_sector = (0, 0)
         g.ships["c1"] = c
         for _ in range(60):  # 3s: stage 0 (60 dps -> 12 per tick)
             g.update()
@@ -1584,6 +1629,7 @@ class CerberusTest(unittest.TestCase):
                       color="#FEAFCD", x=0.0, y=0.0, hp=4500.0, max_hp=4500.0)
         c.team = 0
         c.cerberus_type = "interceptor"
+        c.cerberus_sector = (0, 0)
         g.ships["c1"] = c
         for _ in range(10):
             g.update()
@@ -1593,7 +1639,7 @@ class CerberusTest(unittest.TestCase):
 
     def test_cerberus_not_counted_in_remaining_and_end(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)])
-        g._add_cerberus("sentinel", 0.0, 0.0)
+        g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 200.0, 0.0
         g.ships["2"].hp = -1.0
@@ -1605,7 +1651,7 @@ class CerberusTest(unittest.TestCase):
 
     def test_cerberus_killed_by_circle(self):
         g = make_game(["battery"], positions=[(0.0, 0.0)])
-        g._add_cerberus("sentinel", 0.0, 0.0)
+        g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
         c = g.ships["c1"]
         c.x, c.y = 99999.0, 0.0
         g._apply_circle()
@@ -1613,7 +1659,7 @@ class CerberusTest(unittest.TestCase):
 
     def test_cerberus_snapshot(self):
         g = make_game(["battery"], positions=[(0.0, 0.0)])
-        g._add_cerberus("sentinel", 0.0, 0.0)
+        g._add_cerberus("sentinel", 0.0, 0.0, 0, 0)
         snap = g.snapshot()
         cerb = next(s for s in snap["ships"] if s["id"] == "c1")
         self.assertEqual(cerb["player_id"], 0)

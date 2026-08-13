@@ -1631,8 +1631,19 @@ export class GameScreen {
       let topOffset: number;
 
       if (sprite) {
-        const dw = SPRITE_W_PX;
-        const dh = SPRITE_H_PX;
+        let dw = SPRITE_W_PX;
+        let dh = SPRITE_H_PX;
+        if (rs.cerberusType) {
+          // keep the cerberus sprite's natural aspect ratio (no stretching)
+          const ar = sprite.width / sprite.height;
+          if (ar * SPRITE_H_PX > SPRITE_W_PX) {
+            dw = SPRITE_W_PX;
+            dh = SPRITE_W_PX / ar;
+          } else {
+            dh = SPRITE_H_PX;
+            dw = SPRITE_H_PX * ar;
+          }
+        }
         ctx.save();
         ctx.translate(x, y);
         ctx.rotate(Math.PI / 2 - rs.heading + SPRITE_TILT_RAD); // sprite nose points up
