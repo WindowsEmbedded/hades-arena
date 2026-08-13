@@ -1325,6 +1325,7 @@ export class GameScreen {
     this.drawRanges();
     this.drawWaypoints();
     this.drawPendingRoutes();
+    this.drawTeleportRoutes();
     this.drawBeams();
     this.drawShips();
     this.drawSelectedTarget();
@@ -1867,6 +1868,39 @@ export class GameScreen {
         ctx.lineWidth = 2;
         ctx.stroke();
       }
+    }
+  }
+
+  private drawTeleportRoutes(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive || rs.teleportPhase !== 'prep' || !rs.teleportTarget) continue;
+      const own = rs.id === this.myShipId;
+      const color = rs.cerberusType ? '#FEAFCD' : own ? '#80D8FB' : '#FF608E';
+      const x0 = this.toScreenX(rs.cx);
+      const y0 = this.toScreenY(rs.cy);
+      const tx = this.toScreenX(rs.teleportTarget[0]);
+      const ty = this.toScreenY(rs.teleportTarget[1]);
+      ctx.beginPath();
+      ctx.setLineDash([8, 8]);
+      ctx.strokeStyle = own ? 'rgba(128,216,251,0.85)'
+        : rs.cerberusType ? 'rgba(254,175,205,0.7)'
+        : 'rgba(255,96,142,0.6)';
+      ctx.lineWidth = own ? 1.5 : 1.2;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(tx, ty);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      // landing marker at the teleport destination
+      ctx.beginPath();
+      ctx.arc(tx, ty, 6, 0, Math.PI * 2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(tx, ty, 2, 0, Math.PI * 2);
+      ctx.fillStyle = color;
+      ctx.fill();
     }
   }
 
