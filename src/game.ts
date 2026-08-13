@@ -105,6 +105,7 @@ interface ShipSnap {
   chain_links: number;
   chain_linked_to: string | null;
   cerberus_type?: string | null;
+  cerberus_sector?: [number, number] | null;
 }
 
 interface ShotEvent {
@@ -217,6 +218,7 @@ interface RenderShip {
   chainLinks: number;
   chainLinkedTo: string | null;
   cerberusType: string | null;
+  cerberusSector: [number, number] | null;
 }
 
 interface Beam {
@@ -302,6 +304,8 @@ export class GameScreen {
   private dartRed: HTMLCanvasElement | null = null;
   private rocketBlue: HTMLCanvasElement | null = null;
   private rocketRed: HTMLCanvasElement | null = null;
+  private dartCerb: HTMLCanvasElement | null = null;
+  private rocketCerb: HTMLCanvasElement | null = null;
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
   private blastBase: HTMLCanvasElement | null = null;
@@ -389,12 +393,14 @@ export class GameScreen {
     dartImg.onload = () => {
       this.dartBlue = tintImage(dartImg, '#80D8FB');
       this.dartRed = tintImage(dartImg, '#FF608E');
+      this.dartCerb = tintImage(dartImg, CERBERUS_COLOR);
     };
     const rocketImg = new Image();
     rocketImg.src = 'img/BomberRocket.png';
     rocketImg.onload = () => {
       this.rocketBlue = tintImage(rocketImg, '#80D8FB');
       this.rocketRed = tintImage(rocketImg, '#FF608E');
+      this.rocketCerb = tintImage(rocketImg, CERBERUS_COLOR);
     };
     const shieldImg = new Image();
     shieldImg.src = 'img/ShipShield.png';
@@ -425,6 +431,9 @@ export class GameScreen {
     loadCerb('guardian', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('colossus', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('interceptor', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('bomber', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('phoenix', 'img/Fighter_DrkNeb_Cerberus2.png');
+    loadCerb('storm', 'img/Fighter_DrkNeb_Cerberus2.png');
   }
 
   // ---------- lifecycle ----------
@@ -804,6 +813,7 @@ export class GameScreen {
           chainLinks: s.chain_links || 0,
           chainLinkedTo: s.chain_linked_to || null,
           cerberusType: s.cerberus_type || null,
+          cerberusSector: s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null,
         };
         this.ships.set(s.id, rs);
       }
@@ -831,6 +841,7 @@ export class GameScreen {
       rs.chainLinks = s.chain_links || 0;
       rs.chainLinkedTo = s.chain_linked_to || null;
       rs.cerberusType = s.cerberus_type || null;
+      rs.cerberusSector = s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1078,9 +1089,11 @@ export class GameScreen {
       if (ship.weapon === 'pulse' || ship.weapon === 'dart_launcher' || ship.weapon === 'rocket_launcher') {
         const cd = ship.fireTicks * 0.05;
         this.weaponStatusEl.textContent = cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
-      } else if (ship.weapon === 'laser' || ship.weapon === 'dual_laser' || ship.weapon === 'colossus_laser') {
+      } else if (ship.weapon === 'laser' || ship.weapon === 'dual_laser' || ship.weapon === 'colossus_laser' || ship.weapon === 'phoenix_dual_laser') {
         const ramp = w.ramp || [];
-        const rampTime = ship.weapon === 'dual_laser' ? Math.max(0, ...ship.dualRamps) : ship.laserRamp;
+        const rampTime = (ship.weapon === 'dual_laser' || ship.weapon === 'phoenix_dual_laser')
+          ? Math.max(0, ...ship.dualRamps)
+          : ship.laserRamp;
         const stage = ramp.filter(([at]) => rampTime >= at).length;
         this.weaponStatusEl.textContent = `升档 ${stage}/${ramp.length}`;
       } else if (ship.weapon === 'chain_ray') {
@@ -1157,6 +1170,8 @@ export class GameScreen {
     this.drawMap();
     this.drawCircle();
     this.drawBelts();
+    this.drawBomberArea();
+    this.drawStormOrbits();
     this.drawShieldAuras();
     this.drawRanges();
     this.drawWaypoints();
@@ -1186,6 +1201,53 @@ export class GameScreen {
       ctx.closePath();
       const isCenter = sec.q === 0 && sec.r === 0;
       ctx.strokeStyle = isCenter ? '#33466e' : '#1d2a45';
+      ctx.stroke();
+    }
+  }
+
+  private drawBomberArea(): void {
+    const insp = this.inspected;
+    if (!insp || insp.kind !== 'ship') return;
+    const rs = this.ships.get(insp.id);
+    if (!rs || !rs.alive || rs.cerberusType !== 'bomber' || !rs.cerberusSector) return;
+    const [hq, hr] = rs.cerberusSector;
+    const area = new Set<string>([`${hq},${hr}`]);
+    const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+    for (const [dq, dr] of dirs) area.add(`${hq + dq},${hr + dr}`);
+    const ctx = this.ctx;
+    for (const key of area) {
+      const [q, r] = key.split(',').map(Number);
+      const sec = this.map.sectors.find((s) => s.q === q && s.r === r);
+      if (!sec) continue;
+      ctx.beginPath();
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 180) * (i * 60);
+        const x = this.toScreenX(sec.x + this.map.edge * Math.cos(a));
+        const y = this.toScreenY(sec.y + this.map.edge * Math.sin(a));
+        if (i === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.closePath();
+      ctx.strokeStyle = 'rgba(229,72,77,0.9)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+  }
+
+  private drawStormOrbits(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive || rs.cerberusType !== 'storm' || !rs.cerberusSector) continue;
+      const [q, r] = rs.cerberusSector;
+      const sec = this.map.sectors.find((s) => s.q === q && s.r === r);
+      if (!sec) continue;
+      const cx = this.toScreenX(sec.x);
+      const cy = this.toScreenY(sec.y);
+      const rad = 140 * this.transform.scale;
+      ctx.beginPath();
+      ctx.arc(cx, cy, rad, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.lineWidth = 1.5;
       ctx.stroke();
     }
   }
@@ -1361,9 +1423,9 @@ export class GameScreen {
   private shipDps(rs: RenderShip): number {
     const w = WEAPONS[rs.weapon as WeaponKey];
     const mult = rs.damageMult || 1;
-    if (rs.weapon === 'laser' || rs.weapon === 'dual_laser' || rs.weapon === 'colossus_laser') {
+    if (rs.weapon === 'laser' || rs.weapon === 'dual_laser' || rs.weapon === 'colossus_laser' || rs.weapon === 'phoenix_dual_laser') {
       const ramp = w.ramp || [];
-      const rampTime = rs.weapon === 'dual_laser'
+      const rampTime = (rs.weapon === 'dual_laser' || rs.weapon === 'phoenix_dual_laser')
         ? Math.max(0, ...rs.dualRamps)
         : rs.laserRamp;
       return rampDps(rampTime, ramp) * mult;
@@ -1880,9 +1942,11 @@ export class GameScreen {
     const ctx = this.ctx;
     for (const ms of this.missiles) {
       const own = ms.from === this.myShipId;
-      const sprite = ms.weapon === 'dart_launcher'
-        ? (own ? this.dartBlue : this.dartRed)
-        : (own ? this.rocketBlue : this.rocketRed);
+      const cerb = !!this.ships.get(ms.from)?.cerberusType;
+      const isDart = ms.weapon === 'dart_launcher' || ms.weapon === 'storm_darts';
+      const sprite = isDart
+        ? (cerb ? this.dartCerb : own ? this.dartBlue : this.dartRed)
+        : (cerb ? this.rocketCerb : own ? this.rocketBlue : this.rocketRed);
       const x = this.toScreenX(ms.x);
       const y = this.toScreenY(ms.y);
       const dx = this.toScreenX(ms.dest_x);
@@ -1890,7 +1954,7 @@ export class GameScreen {
       // straight-line path (not homing)
       ctx.beginPath();
       ctx.setLineDash([3, 5]);
-      ctx.strokeStyle = own ? 'rgba(128,216,251,0.35)' : 'rgba(255,96,142,0.35)';
+      ctx.strokeStyle = cerb ? 'rgba(254,175,205,0.4)' : own ? 'rgba(128,216,251,0.35)' : 'rgba(255,96,142,0.35)';
       ctx.lineWidth = 1;
       ctx.moveTo(x, y);
       ctx.lineTo(dx, dy);

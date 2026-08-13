@@ -1507,7 +1507,9 @@ class CerberusTest(unittest.TestCase):
                 for c in cerbs:
                     self.assertEqual(c.player_id, 0)
                     self.assertEqual(c.team, 0)
-                    self.assertIn(c.cerberus_type, ("sentinel", "guardian", "colossus", "interceptor"))
+                    self.assertIn(c.cerberus_type,
+                                  ("sentinel", "guardian", "colossus", "interceptor",
+                                   "bomber", "phoenix", "storm"))
                     self.assertGreater(c.hp, 0)
                 if cerbs:
                     found = True
@@ -1755,6 +1757,114 @@ class CerberusTest(unittest.TestCase):
             cerbs = [s for s in g.ships.values() if s.cerberus_type and s.cerberus_sector == ps]
             self.assertTrue(all(c.cerberus_type != "interceptor" for c in cerbs),
                             f"seed {seed}: interceptor in player spawn sector")
+
+
+    def test_bomber_fires_rocket(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (600.0, 600.0)])
+        g._add_cerberus("bomber", 0.0, 0.0, 0, 0)
+        b = g.ships["c1"]
+        b.x, b.y = 0.0, 0.0
+        g.update()  # player in the center sector and in the bomber's 400 AU range
+        self.assertTrue(b.cerberus_awake)
+        self.assertEqual(len(g.missiles), 1)
+        ms = g.missiles[0]
+        self.assertEqual(ms.weapon, "bomber_launcher")
+        self.assertEqual(ms.damage, 2000.0)
+        self.assertEqual(ms.hp, 900.0)
+        self.assertEqual(ms.blast, 120.0)
+
+    def test_storm_fires_dart_barrage(self):
+        g = make_game(["battery", "battery", "battery"], positions=[(80.0, 0.0), (100.0, 0.0), (0.0, 100.0)])
+        g._add_cerberus("storm", 0.0, 0.0, 0, 0)
+        st = g.ships["c1"]
+        st.x, st.y = 0.0, 0.0
+        g.update()
+        self.assertEqual(len(g.missiles), 3)  # one dart per player in range
+        for ms in g.missiles:
+            self.assertEqual(ms.weapon, "storm_darts")
+            self.assertEqual(ms.damage, 1200.0)
+            self.assertEqual(ms.hp, 250.0)
+
+    def test_bomber_fires_at_all_players_in_area(self):
+        g = make_game(["battery", "battery", "battery"],
+                      positions=[(100.0, 0.0), (300.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("bomber", 0.0, 0.0, 0, 0)
+        b = g.ships["c1"]
+        b.x, b.y = 0.0, 0.0
+        g.update()  # p1 in the bomber's own sector; p2/p3 in adjacent sectors
+        self.assertTrue(b.cerberus_awake)
+        self.assertEqual(len(g.missiles), 3)  # one missile per player in the area
+        for ms in g.missiles:
+            self.assertEqual(ms.weapon, "bomber_launcher")
+
+    def test_bomber_missile_suppression(self):
+        g = make_game(["rocket_launcher", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("bomber", 0.0, 0.0, 0, 0)
+        b = g.ships["c1"]
+        b.x, b.y = 0.0, 0.0
+        p = g.ships["1"]
+        g.update()
+        ms = next(m for m in g.missiles if m.weapon == "bomber_launcher")
+        ms.x, ms.y = 50.0, 0.0  # destroy it near the player: suppression damage
+        g._destroy_missile(ms, p)
+        self.assertAlmostEqual(p.hp, 10000.0 - 500.0, places=1)
+
+    def test_bomber_flees_to_far_belt(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("bomber", 0.0, 0.0, 0, 0)
+        b = g.ships["c1"]
+        b.x, b.y = 0.0, 0.0
+        p = g.ships["1"]
+        g.update()
+        self.assertTrue(b.cerberus_awake)
+        belts = [bl for bl in g.belts if not bl.get("hidden")
+                 and g._sector_of(bl["x"], bl["y"]) == (0, 0)]
+        far = max(belts, key=lambda bl: game._dist(p.x, p.y, bl["x"], bl["y"]))
+        self.assertEqual(b.waypoints[0], g._clamp_to_home(b, (far["x"], far["y"])))
+
+    def test_storm_orbits_circle(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("storm", 140.0, 0.0, 0, 0, exact=True)
+        st = g.ships["c1"]
+        for _ in range(100):
+            g.update()
+        d = math.hypot(st.x, st.y)
+        self.assertAlmostEqual(d, 140.0, delta=5.0)  # orbits the 140 AU circle
+        self.assertGreater(math.hypot(st.x - 140.0, st.y), 1.0)  # actually moving
+
+    def test_phoenix_ally_shield_protects_cerberus(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("phoenix", 0.0, 0.0, 0, 0, exact=True)
+        g._add_cerberus("sentinel", 50.0, 0.0, 0, 0, exact=True)
+        ph = g.ships["c1"]
+        se = g.ships["c2"]
+        self.assertEqual(ph.shield, "ally")
+        self.assertEqual(ph.shield_phase, "active")
+        self.assertEqual(ph.shield_hp, 20000.0)
+        for _ in range(10):
+            g.update()
+        self.assertEqual(se.hp, 600.0)  # sentinel damage fully absorbed by the phoenix
+        self.assertAlmostEqual(ph.shield_hp, 20000.0 - 704 * 0.5, places=1)  # player battery shot
+
+    def test_phoenix_shield_permanent(self):
+        g = make_game(["battery", "battery"], positions=[(300.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("phoenix", 0.0, 0.0, 0, 0)
+        ph = g.ships["c1"]
+        for _ in range(2000):  # ~100s, far beyond a normal shield duration
+            g.update()
+        self.assertEqual(ph.shield_phase, "active")
+        self.assertEqual(ph.shield_hp, 20000.0)
+
+    def test_phoenix_spawns_sentinels_on_death(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("phoenix", 0.0, 0.0, 0, 0)
+        ph = g.ships["c1"]
+        ph.hp = -1.0
+        g.update()
+        self.assertFalse(ph.alive)
+        sentinels = [s for s in g.ships.values()
+                     if s.cerberus_type == "sentinel" and s.id != "c1"]
+        self.assertEqual(len(sentinels), 3)
 
 
 if __name__ == "__main__":

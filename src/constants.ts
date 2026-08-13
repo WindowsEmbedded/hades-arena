@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery' | 'bomber_launcher' | 'phoenix_dual_laser' | 'storm_darts';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -128,6 +128,21 @@ export const WEAPONS: Record<WeaponKey, {
     label: '拦截者多管', hidden: true,
     dps: 90, range: 120, interval: 0.5, maxTargets: 4,
   },
+  bomber_launcher: {
+    label: '轰炸火箭', hidden: true,
+    dps: 83.3, range: 400, interval: 24, maxTargets: 1,
+    missileSpeed: 25, missileDamage: 2000, blast: 120,
+  },
+  phoenix_dual_laser: {
+    label: '凤凰双联激光', hidden: true,
+    range: 120, interval: 0.2, maxTargets: 2,
+    ramp: [[0, 120], [3, 300], [6, 450]],
+  },
+  storm_darts: {
+    label: '风暴飞镖', hidden: true,
+    dps: 3840, range: 200, interval: 5, maxTargets: 16,
+    missileSpeed: 25, missileDamage: 1200, blast: 100,
+  },
 };
 
 export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> = {
@@ -135,6 +150,9 @@ export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> =
   guardian: { label: '守卫', sprite: 'img/cerberus/Guardian.png' },
   colossus: { label: '巨型舰', sprite: 'img/cerberus/Colossus.png' },
   interceptor: { label: '拦截者', sprite: 'img/cerberus/Interceptor.png' },
+  bomber: { label: '轰炸舰', sprite: 'img/cerberus/Bomber.png' },
+  phoenix: { label: '凤凰舰', sprite: 'img/cerberus/Phoenix.png' },
+  storm: { label: '风暴舰', sprite: 'img/cerberus/Storm.png' },
 };
 export const CERBERUS_COLOR = '#FEAFCD';
 

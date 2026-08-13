@@ -112,6 +112,25 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "dps": 90.0, "range": 120.0, "interval": 0.5,
         "interval_ticks": 10, "max_targets": 4, "switch_ticks": 0,
     },
+    "bomber_launcher": {
+        "label": "轰炸火箭", "hidden": True,
+        "range": 400.0, "interval": 24.0, "interval_ticks": 480,
+        "max_targets": 1, "switch_ticks": 0,
+        "missile": {"speed": 25.0, "damage": 2000.0, "blast": 120.0, "hp": 900.0,
+                    "suppression": {"damage": 500.0, "blast": 60.0}},
+    },
+    "phoenix_dual_laser": {
+        "label": "凤凰双联激光", "hidden": True,
+        "range": 120.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 2, "switch_ticks": 0,
+        "ramp": ((0.0, 120.0), (3.0, 300.0), (6.0, 450.0)),
+    },
+    "storm_darts": {
+        "label": "风暴飞镖", "hidden": True,
+        "range": 200.0, "interval": 5.0, "interval_ticks": 100,
+        "max_targets": 16, "switch_ticks": 0,
+        "missile": {"speed": 25.0, "damage": 1200.0, "blast": 100.0, "hp": 250.0},
+    },
 }
 
 CERBERUS_COLOR = "#FEAFCD"
@@ -122,11 +141,13 @@ CERBERUS_TYPES: Dict[str, Dict[str, Any]] = {
     "guardian":    {"label": "守卫",   "hp": 5600.0,  "speed": 23.1,  "weapon": "guardian_battery"},
     "colossus":    {"label": "巨型舰", "hp": 15000.0, "speed": 25.2,  "weapon": "colossus_laser"},
     "interceptor": {"label": "拦截者", "hp": 4500.0,  "speed": 54.6,  "weapon": "interceptor_mbattery"},
+    "bomber":    {"label": "轰炸舰", "hp": 32000.0, "speed": 16.8,  "weapon": "bomber_launcher"},
+    "phoenix":   {"label": "凤凰舰", "hp": 30000.0, "speed": 18.9,  "weapon": "phoenix_dual_laser", "shield": "ally"},
+    "storm":     {"label": "风暴舰", "hp": 18000.0, "speed": 1.26,  "weapon": "storm_darts"},
 }
 
-# Spawn composition per difficulty and ring (center/r1/r2/r3); each ring picks one
-# variant; counts are (lo, hi) inclusive ranges. High-difficulty Bomber/Storm/Phoenix
-# are replaced by Colossus (v1 only has the four basic ships).
+# Spawn composition per difficulty and ring (center/r1/r2/r3); every sector in a
+# ring rolls one variant; counts are (lo, hi) inclusive ranges.
 CERBERUS_GROUPS: Dict[str, Dict[str, List[Dict[str, Tuple[int, int]]]]] = {
     "very_low": {
         "center": [{"guardian": (1, 1)}],
@@ -151,8 +172,8 @@ CERBERUS_GROUPS: Dict[str, Dict[str, List[Dict[str, Tuple[int, int]]]]] = {
         "r3": [{"sentinel": (1, 2)}],
     },
     "high": {
-        "center": [{"colossus": (1, 1)}, {"colossus": (1, 1)}, {"colossus": (0, 1)}],
-        "r1": [{"colossus": (1, 1)}, {"colossus": (1, 2)}, {"guardian": (1, 1), "colossus": (1, 1)}],
+        "center": [{"storm": (1, 1)}, {"bomber": (1, 1)}, {"phoenix": (0, 1)}],
+        "r1": [{"bomber": (1, 1)}, {"colossus": (1, 2)}, {"guardian": (1, 1), "colossus": (1, 1)}],
         "r2": [{"colossus": (1, 2)}, {"guardian": (0, 1), "colossus": (0, 1)}, {}],
         "r3": [{}, {"interceptor": (1, 2)}, {"interceptor": (1, 2)}],
     },
@@ -374,6 +395,7 @@ class Ship:
     cerberus_sector: Optional[Tuple[int, int]] = None  # home sector for activation
     cerberus_awake: bool = False  # chases only while a player is in its home sector
     cerberus_pause_ticks: int = 0  # random wait between chases after arriving
+    shield_range: Optional[float] = None  # per-ship shield radius override
 
 
 @dataclass
@@ -480,22 +502,31 @@ class Game:
                         self._add_cerberus(ctype, cx, cy, q, r)
 
     def _add_cerberus(self, ctype: str, cx: float, cy: float,
-                      q: int, r: int) -> None:
+                      q: int, r: int, exact: bool = False) -> None:
         cfg = CERBERUS_TYPES[ctype]
         rng = self._rng or random
-        ang = rng.uniform(0.0, 2.0 * math.pi)
-        rad = rng.uniform(0.0, HEX_EDGE * math.sqrt(3.0) / 2.0)  # inside the hex
+        if exact:
+            x, y = cx, cy
+        else:
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            rad = rng.uniform(0.0, HEX_EDGE * math.sqrt(3.0) / 2.0)  # inside the hex
+            x, y = cx + math.cos(ang) * rad, cy + math.sin(ang) * rad
         self._cerberus_id += 1
         ship = Ship(
             id=f"c{self._cerberus_id}", player_id=0, name=cfg["label"],
             weapon=cfg["weapon"], color=CERBERUS_COLOR,
-            x=cx + math.cos(ang) * rad, y=cy + math.sin(ang) * rad,
-            hp=cfg["hp"], max_hp=cfg["hp"],
+            x=x, y=y, hp=cfg["hp"], max_hp=cfg["hp"],
         )
         ship.team = 0
         ship.cerberus_type = ctype
         ship.ai_ticks = 0
         ship.cerberus_sector = (q, r)
+        if cfg.get("shield"):
+            # e.g. Phoenix: permanent ally shield protecting nearby Cerberus
+            ship.shield = cfg["shield"]
+            ship.shield_phase = "active"
+            ship.shield_hp = SHIELDS[cfg["shield"]]["strength"]
+            ship.shield_range = 140.0  # PhoenixShield EffectRadius 1400 / 10
         self.ships[ship.id] = ship
 
     def _sector_of(self, x: float, y: float) -> Optional[Tuple[int, int]]:
@@ -530,6 +561,12 @@ class Game:
         """
         if ship.cerberus_type == "interceptor":
             self._ai_cerberus_patrol(ship)
+            return
+        if ship.cerberus_type == "bomber":
+            self._ai_cerberus_bomber(ship)
+            return
+        if ship.cerberus_type == "storm":
+            self._ai_cerberus_storm(ship)
             return
         home = ship.cerberus_sector
         targets = [
@@ -585,6 +622,58 @@ class Game:
         if d <= rad:
             return goal
         return (cx + dx / d * rad, cy + dy / d * rad)
+
+    def _adjacent_sectors(self, q: int, r: int) -> Set[Tuple[int, int]]:
+        return {(q + 1, r), (q - 1, r), (q, r + 1), (q, r - 1),
+                (q + 1, r - 1), (q - 1, r + 1)}
+
+    def _bomber_area(self, ship: Ship) -> Set[Tuple[int, int]]:
+        """Bomber attack area: its own sector plus the surrounding ring."""
+        if ship.cerberus_sector is None:
+            return set()
+        home = ship.cerberus_sector
+        return {home} | self._adjacent_sectors(home[0], home[1])
+
+    def _players_in_sectors(self, sectors: Set[Tuple[int, int]]) -> List[Ship]:
+        return [s for s in self.ships.values()
+                if s.alive and s.player_id != 0
+                and self._sector_of(s.x, s.y) in sectors]
+
+    def _ai_cerberus_bomber(self, ship: Ship) -> None:
+        """Bomber: engage players in own+adjacent sectors and flee from the
+        nearest one toward the farthest belt inside its home sector."""
+        area = self._bomber_area(ship)
+        targets = self._players_in_sectors(area)
+        if not targets:
+            ship.cerberus_awake = False
+            ship.cerberus_pause_ticks = 0
+            return
+        ship.cerberus_awake = True
+        if ship.waypoints:
+            return
+        home = ship.cerberus_sector
+        if home is None:
+            return
+        nearest = min(targets, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        belts = [b for b in self.belts
+                 if not b.get("hidden") and self._sector_of(b["x"], b["y"]) == home]
+        if not belts:
+            return
+        far = max(belts, key=lambda b: _dist(nearest.x, nearest.y, b["x"], b["y"]))
+        ship.waypoints = [self._clamp_to_home(ship, (far["x"], far["y"]))]
+
+    def _ai_cerberus_storm(self, ship: Ship) -> None:
+        """Storm: continuously orbit a circle around its home sector center."""
+        ship.cerberus_awake = True
+        if ship.waypoints or ship.cerberus_sector is None:
+            return
+        q, r = ship.cerberus_sector
+        cx, cy = hex_center(q, r)
+        rad = 140.0  # inside the hex inradius
+        ang = math.atan2(ship.y - cy, ship.x - cx)
+        step = CERBERUS_TYPES["storm"]["speed"] * 2.0 / rad  # ~2s of travel per leg
+        ang2 = ang + step
+        ship.waypoints = [(cx + rad * math.cos(ang2), cy + rad * math.sin(ang2))]
 
     # ---------- commands ----------
 
@@ -780,10 +869,22 @@ class Game:
         rng = w["range"] + w["link_range_per_link"] * n
         return dps, rng
 
+    def _combat_bomber(self, ship: Ship, w: Dict[str, Any]) -> None:
+        """Fire one missile at every enemy ship in the bomber's attack area."""
+        ship.fire_ticks -= 1
+        if ship.fire_ticks > 0:
+            return
+        for t in self._players_in_sectors(self._bomber_area(ship)):
+            self._launch_missile(ship, t, w)
+        ship.fire_ticks = w["interval_ticks"]
+
     def _combat(self, ship: Ship, dt: float) -> None:
         if ship.cerberus_type and not ship.cerberus_awake:
             return  # dormant until a player arrives in its home sector
         w = WEAPONS[ship.weapon]
+        if ship.weapon == "bomber_launcher":
+            self._combat_bomber(ship, w)
+            return
         eff_range = w["range"]
         eff_dps: Optional[float] = w.get("dps")
         if ship.weapon == "chain_ray":
@@ -817,7 +918,12 @@ class Game:
                 # launcher: fire a missile at the current target (if any)
                 tgt = self.ships.get(ship.target_id) if ship.target_id else None
                 if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= eff_range:
-                    self._launch_missile(ship, tgt, w)
+                    if w["max_targets"] > 1:
+                        # barrage launcher (e.g. Storm): one missile per target in range
+                        for _tid, obj in self._multi_targets(ship, w):
+                            self._launch_missile(ship, obj, w)
+                    else:
+                        self._launch_missile(ship, tgt, w)
                     ship.fire_ticks = w["interval_ticks"]
                 return
             if ship.weapon == "pulse":
@@ -852,8 +958,9 @@ class Game:
                     self._apply_damage(tgt, dmg)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
-                elif ship.weapon == "dual_laser":
-                    # two beams; ramps persist as long as 2+ targets stay in range
+                elif "ramp" in w and w["max_targets"] > 1:
+                    # two beams (player dual laser / Phoenix); ramps persist as long
+                    # as 2+ targets stay in range
                     targets = self._multi_targets(ship, w)
                     if len(targets) >= 2:
                         for i, (_tid, obj) in enumerate(targets[:2]):
@@ -1009,7 +1116,7 @@ class Game:
             s for s in self.ships.values()
             if s.alive and s.shield == "ally" and s.shield_phase == "active"
             and s.team == team and s.id != exclude_id
-            and _dist(s.x, s.y, x, y) <= cfg["range"]
+            and _dist(s.x, s.y, x, y) <= (s.shield_range or cfg["range"])
         ]
         shields.sort(key=lambda s: s.shield_hp)
         for s in shields:
@@ -1039,6 +1146,8 @@ class Game:
         """Target ids the ship is currently attacking: its locked ship target,
         multi-target extras (ships + missiles), or the missile it intercepts when idle."""
         w = WEAPONS[ship.weapon]
+        if ship.weapon == "bomber_launcher":
+            return [t.id for t in self._players_in_sectors(self._bomber_area(ship))]
         eff_range = w["range"]
         if ship.weapon == "chain_ray":
             if ship.chain_mode == "support":
@@ -1151,6 +1260,8 @@ class Game:
                 # passive shield: effective only while the ship is actively moving
                 ship.shield_phase = "active" if ship.speed > 0.5 else "ready"
                 continue
+            if ship.cerberus_type:
+                continue  # cerberus shields (e.g. Phoenix ally shield) are permanent
             if ship.shield_phase == "ready":
                 continue
             ship.shield_cd_ticks -= 1
@@ -1235,14 +1346,27 @@ class Game:
         return True
 
     def _resolve_deaths(self) -> None:
-        for ship in self.ships.values():
-            if ship.alive and ship.hp <= 0:
-                ship.alive = False
-                ship.waypoints = []
-                ship.target_id = None
-                self._unpark_ship(ship)
-                self._death_counter += 1
-                ship.death_order = self._death_counter
+        dead = [ship for ship in self.ships.values() if ship.alive and ship.hp <= 0]
+        for ship in dead:
+            ship.alive = False
+            ship.waypoints = []
+            ship.target_id = None
+            self._unpark_ship(ship)
+            self._death_counter += 1
+            ship.death_order = self._death_counter
+            if ship.cerberus_type == "phoenix":
+                self._spawn_phoenix_sentinels(ship)
+
+    def _spawn_phoenix_sentinels(self, ship: Ship) -> None:
+        """Phoenix spawns 3 Sentinels (30-60 AU around) when destroyed."""
+        rng = self._rng or random
+        home = ship.cerberus_sector or (0, 0)
+        for _ in range(3):
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            rad = rng.uniform(30.0, 60.0)
+            x = ship.x + math.cos(ang) * rad
+            y = ship.y + math.sin(ang) * rad
+            self._add_cerberus("sentinel", x, y, home[0], home[1], exact=True)
 
     def _apply_circle(self) -> None:
         """Shrink the circle when due; kill ships and hide belts outside it.
@@ -1348,6 +1472,7 @@ class Game:
                 "chain_links": s.chain_links,
                 "chain_linked_to": s.chain_linked_to,
                 "cerberus_type": s.cerberus_type,
+                "cerberus_sector": list(s.cerberus_sector) if s.cerberus_sector else None,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })
