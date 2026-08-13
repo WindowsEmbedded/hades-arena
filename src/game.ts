@@ -1218,10 +1218,19 @@ export class GameScreen {
         ctx.lineWidth = own ? 1.5 : 1;
         ctx.stroke();
       } else if (rs.shieldType === 'blast' && rs.shieldPhase === 'active' && this.blastRing) {
-        // blast shield: AreaShieldRing tinted orange, scaled to the 180 AU range
+        // blast shield: AreaShieldRing tinted orange, scaled to the 180 AU range;
+        // the ring's completeness follows the remaining shield strength (full ring
+        // at 100%, right half at 50%, upper-left corner cut at 75%, ...)
         const r = (SHIELDS.blast.range || 180) * this.transform.scale;
+        const strength = SHIELDS.blast.strength || 20000;
+        const ratio = Math.max(0, Math.min(1, rs.shieldHp / strength));
         ctx.save();
         ctx.globalAlpha = 0.9;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.arc(sx, sy, r, -Math.PI / 2, -Math.PI / 2 + ratio * Math.PI * 2);
+        ctx.closePath();
+        ctx.clip();
         ctx.drawImage(this.blastRing, sx - r, sy - r, r * 2, r * 2);
         ctx.restore();
       }
