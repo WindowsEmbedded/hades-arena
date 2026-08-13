@@ -61,6 +61,13 @@ function lightenColor(rgb: string, frac: number): string {
   return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
 }
 
+function darkenColor(rgb: string, frac: number): string {
+  const m = rgb.match(/\d+/g);
+  if (!m || m.length < 3) return rgb;
+  const mix = (v: number) => Math.round(v * (1 - frac));
+  return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
+}
+
 // small constant correction for the sprite nose direction (degrees), tunable
 const SPRITE_TILT_RAD = 0;
 
@@ -746,9 +753,11 @@ export class GameScreen {
         this.shieldStatusEl = st;
         this.shieldSquareEl = sq;
       }
+      const isShield = key in SHIELDS && key !== 'none';
       container.appendChild(wrap);
       img.onload = () => {
-        sq.style.background = lightenColor(dominantColor(img), 0.7);
+        const base = dominantColor(img);
+        sq.style.background = isShield ? lightenColor(base, 0.7) : darkenColor(base, 0.75);
       };
     }
   }
