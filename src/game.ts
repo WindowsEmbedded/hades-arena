@@ -54,17 +54,18 @@ function dominantColor(img: HTMLImageElement): string {
   return `rgb(${r * 8 + 4},${g * 8 + 4},${b * 8 + 4})`;
 }
 
-function lightenColor(rgb: string, frac: number): string {
-  const m = rgb.match(/\d+/g);
-  if (!m || m.length < 3) return rgb;
-  const mix = (v: number) => Math.round(v + (255 - v) * frac);
-  return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
-}
-
 function darkenColor(rgb: string, frac: number): string {
   const m = rgb.match(/\d+/g);
   if (!m || m.length < 3) return rgb;
   const mix = (v: number) => Math.round(v * (1 - frac));
+  return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
+}
+
+function grayMixColor(rgb: string, frac: number): string {
+  // mix toward neutral gray (128) to desaturate and subdue without going bright
+  const m = rgb.match(/\d+/g);
+  if (!m || m.length < 3) return rgb;
+  const mix = (v: number) => Math.round(v + (128 - v) * frac);
   return `rgb(${mix(Number(m[0]))},${mix(Number(m[1]))},${mix(Number(m[2]))})`;
 }
 
@@ -757,7 +758,7 @@ export class GameScreen {
       container.appendChild(wrap);
       img.onload = () => {
         const base = dominantColor(img);
-        sq.style.background = isShield ? lightenColor(base, 0.7) : darkenColor(base, 0.75);
+        sq.style.background = isShield ? grayMixColor(base, 0.5) : darkenColor(base, 0.75);
       };
     }
   }
