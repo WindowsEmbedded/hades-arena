@@ -274,6 +274,7 @@ export class GameScreen {
   private inspected: { kind: 'ship'; id: string } | { kind: 'missile'; id: number } | null = null;
   private pressPos: { x: number; y: number } | null = null;
   private shipTitleEl: HTMLDivElement;
+  private hudPanelEl: HTMLDivElement;
   private detailPanelEl: HTMLDivElement;
   private selHintEl: HTMLDivElement;
   private confirmRowEl: HTMLDivElement;
@@ -319,8 +320,11 @@ export class GameScreen {
     this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
     this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
     this.shipTitleEl = doc.getElementById('shipTitle') as HTMLDivElement;
+    this.hudPanelEl = doc.getElementById('hudPanel') as HTMLDivElement;
     this.detailPanelEl = doc.getElementById('detailPanel') as HTMLDivElement;
     this.hintEl = doc.getElementById('hint') as HTMLDivElement;
+
+    this.inspected = { kind: 'ship', id: opts.myShipId };
 
     this.sailBtnEl.addEventListener('click', () => {
       if (this.selectMode === 'off') this.handleF2();
@@ -337,6 +341,7 @@ export class GameScreen {
       }
       if (e.key === 'F1') {
         e.preventDefault();
+        if (!this.inspected) return; // F1 does nothing without a selected target
         this.detailMode = !this.detailMode;
         this.detailPanelEl.hidden = !this.detailMode;
         if (this.detailMode) this.updateDetailPanel();
@@ -663,7 +668,7 @@ export class GameScreen {
       const dx = (wx - rs.cx) * scale;
       const dy = (wy - rs.cy) * scale;
       if (Math.hypot(dx, dy) <= SPRITE_W_PX / 2 + 8) {
-        this.inspected = rs.id === this.myShipId ? null : { kind: 'ship', id: rs.id };
+        this.inspected = { kind: 'ship', id: rs.id };
         this.updateHud();
         return;
       }
@@ -677,11 +682,11 @@ export class GameScreen {
         return;
       }
     }
-    if (this.inspected) {
-      // clicked empty space: back to own ship HUD
-      this.inspected = null;
-      this.updateHud();
-    }
+    // clicked empty space: no selection, bottom HUD hidden and F1 disabled
+    this.inspected = null;
+    this.detailMode = false;
+    this.detailPanelEl.hidden = true;
+    this.updateHud();
   }
 
   private resolveShown(): { kind: 'ship'; ship: RenderShip } | { kind: 'missile'; ms: MissileSnap } | null {
@@ -888,19 +893,8 @@ export class GameScreen {
   }
 
   private updateHud(): void {
-    const me = this.ships.get(this.myShipId);
     const shown = this.resolveShown();
-    // title + status of the shown target
-    if (shown?.kind === 'missile') {
-      this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
-      this.shipStatusEl.textContent = '飞向目标';
-    } else {
-      const ship = shown?.kind === 'ship' ? shown.ship : me;
-      this.shipTitleEl.textContent = ship && ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
-      this.shipStatusEl.textContent = ship ? this.shipStatusText(ship) : '';
-    }
-    if (this.detailMode) this.updateDetailPanel();
-    // top-right: shrink countdown + match time
+    // top-right: shrink countdown + match time (always visible)
     const mm = Math.floor(this.timeLeft / 60);
     const ss = Math.max(0, Math.ceil(this.timeLeft % 60));
     let countdown = '';
@@ -910,20 +904,39 @@ export class GameScreen {
       countdown = `缩圈 ${txt}s`;
     }
     this.hudRight.innerHTML = `${countdown}<br><span style="opacity:.6;font-size:12px">${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}</span>`;
+    // no selection: hide the bottom HUD and disable F1 details
+    if (!shown) {
+      this.hudPanelEl.style.display = 'none';
+      this.moduleIconsEl.style.display = 'none';
+      this.sailBtnEl.style.visibility = 'hidden';
+      this.confirmRowEl.style.display = 'none';
+      this.detailMode = false;
+      this.detailPanelEl.hidden = true;
+      return;
+    }
+    this.hudPanelEl.style.display = 'flex';
+    // title + status of the shown target
+    if (shown.kind === 'missile') {
+      this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
+      this.shipStatusEl.textContent = '飞向目标';
+    } else {
+      const ship = shown.ship;
+      this.shipTitleEl.textContent = ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
+      this.shipStatusEl.textContent = this.shipStatusText(ship);
+    }
+    if (this.detailMode) this.updateDetailPanel();
     // sail/confirm only apply to the own ship
-    const showingOwnShip = shown?.kind === 'ship'
-      ? shown.ship.id === this.myShipId
-      : !shown && !!me && me.alive;
+    const showingOwnShip = shown.kind === 'ship' && shown.ship.id === this.myShipId;
     this.sailBtnEl.style.visibility = showingOwnShip ? 'visible' : 'hidden';
     this.confirmRowEl.style.display = this.selectMode === 'confirming' && showingOwnShip ? 'flex' : 'none';
     // module icons follow the shown target (hidden for missiles)
-    const iconShip = shown?.kind === 'ship' ? shown.ship : (!shown ? (me || null) : null);
+    const iconShip = shown.kind === 'ship' ? shown.ship : null;
     const iconsKey = iconShip ? `ship:${iconShip.id}` : 'none';
     if (this.iconsKey !== iconsKey) {
       this.iconsKey = iconsKey;
       this.buildModuleIcons(iconShip);
     }
-    if (shown?.kind === 'missile') {
+    if (shown.kind === 'missile') {
       const ms = shown.ms;
       const ratio = ms.max_hp > 0 ? Math.max(0, Math.min(1, ms.hp / ms.max_hp)) : 0;
       this.hpSeg.style.width = `${(ratio * 100).toFixed(1)}%`;
@@ -934,16 +947,7 @@ export class GameScreen {
       if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '1';
       return;
     }
-    const ship = shown?.kind === 'ship' ? shown.ship : me;
-    if (!ship || !ship.alive) {
-      this.hpSeg.style.width = '0%';
-      this.shieldSeg.style.width = '0%';
-      this.hpText.textContent = '';
-      if (this.weaponStatusEl) this.weaponStatusEl.textContent = '';
-      if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
-      if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '0.5';
-      return;
-    }
+    const ship = shown.ship;
     const hpRatio = Math.max(0, Math.min(1, ship.hp / ship.maxHp));
     this.hpSeg.style.width = `${(hpRatio * 100).toFixed(1)}%`;
     this.hpText.textContent = `${Math.ceil(ship.hp)}/${ship.maxHp}`;
@@ -1025,6 +1029,7 @@ export class GameScreen {
     this.drawPendingRoutes();
     this.drawBeams();
     this.drawShips();
+    this.drawSelectedTarget();
     this.drawShipWarnings();
     this.drawMissiles();
     this.drawExplosions();
@@ -1181,6 +1186,10 @@ export class GameScreen {
     panel.replaceChildren();
     if (!this.detailMode) return;
     const shown = this.resolveShown();
+    if (!shown) {
+      panel.hidden = true;
+      return;
+    }
     const title = document.createElement('div');
     title.className = 'dt-title';
     if (shown?.kind === 'missile') {
@@ -1381,7 +1390,7 @@ export class GameScreen {
   private drawShips(): void {
     const ctx = this.ctx;
     const scale = this.transform.scale;
-    const selectedId = this.inspected?.kind === 'ship' ? this.inspected.id : this.myShipId;
+    const selectedId = this.inspected?.kind === 'ship' ? this.inspected.id : null;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
       const x = this.toScreenX(rs.cx);
@@ -1475,6 +1484,32 @@ export class GameScreen {
       ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#FF608E';
       ctx.fillRect(bx, by, bw * ratio, bh);
     }
+  }
+
+  private drawSelectedTarget(): void {
+    if (this.inspected?.kind !== 'ship') return;
+    const sel = this.ships.get(this.inspected.id);
+    if (!sel || !sel.alive || !sel.targetId) return;
+    const tgt = this.ships.get(sel.targetId);
+    if (!tgt || !tgt.alive) return;
+    const ctx = this.ctx;
+    const x0 = this.toScreenX(sel.cx);
+    const y0 = this.toScreenY(sel.cy);
+    const x1 = this.toScreenX(tgt.cx);
+    const y1 = this.toScreenY(tgt.cy);
+    ctx.beginPath();
+    ctx.setLineDash([6, 5]);
+    ctx.strokeStyle = 'rgba(255,215,0,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(x1, y1);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.arc(x1, y1, 5, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(255,215,0,0.95)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
   }
 
   private drawShipWarnings(): void {
