@@ -1549,6 +1549,16 @@ export class GameScreen {
       ctx.fillRect(bx, by, bw, bh);
       ctx.fillStyle = ratio > 0.5 ? '#3e9b4f' : ratio > 0.25 ? '#f5a524' : '#FF608E';
       ctx.fillRect(bx, by, bw * ratio, bh);
+      // shield bar above the HP bar (only while the shield is up)
+      const shieldRatio = this.shieldStatusText(rs, own).ratio;
+      if (shieldRatio > 0) {
+        const sbh = 3;
+        const sby = by - sbh - 2;
+        ctx.fillStyle = 'rgba(0,0,0,0.6)';
+        ctx.fillRect(bx, sby, bw, sbh);
+        ctx.fillStyle = '#4da3ff';
+        ctx.fillRect(bx, sby, bw * shieldRatio, sbh);
+      }
     }
   }
 
