@@ -602,6 +602,69 @@ class ShieldTest(unittest.TestCase):
         self.assertEqual(s1["shield"], "alpha")
         self.assertEqual(s1["shield_phase"], "active")
         self.assertGreater(s1["shield_timer"], 0)
+        self.assertIn("shield_regen_ticks", s1)
+
+
+class RegenShieldTest(unittest.TestCase):
+    def make_regen_game(self):
+        return make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                         shields=["regen", "none"])
+
+    def test_regen_shield_starts_full_and_passive(self):
+        g = self.make_regen_game()
+        a = g.ships["1"]
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.shield_hp, 11000.0)
+        self.assertFalse(g.activate_shield("1"))  # passive: cannot activate
+
+    def test_regen_shield_absorbs_damage(self):
+        g = self.make_regen_game()
+        a = g.ships["1"]
+        g._apply_damage(a, 5000.0)
+        self.assertEqual(a.hp, 10000.0)             # hull untouched
+        self.assertAlmostEqual(a.shield_hp, 6000.0, places=1)
+
+    def test_regen_shield_regenerates_after_delay(self):
+        g = self.make_regen_game()
+        a = g.ships["1"]
+        g._apply_damage(a, 11000.0)                 # fully depleted
+        self.assertEqual(a.shield_hp, 0.0)
+        self.assertEqual(a.shield_phase, "active")  # stays active and regenerates
+        for _ in range(round(6.0 / game.TICK_DT) - 1):  # just before the delay ends
+            g.update()
+        self.assertEqual(a.shield_hp, 0.0)
+        for _ in range(round(48.0 / game.TICK_DT) + 2):  # full regen window
+            g.update()
+        self.assertAlmostEqual(a.shield_hp, 11000.0, places=1)
+
+    def test_regen_shield_damage_resets_delay(self):
+        g = self.make_regen_game()
+        a = g.ships["1"]
+        g._apply_damage(a, 5000.0)
+        for _ in range(round(4.0 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(a.shield_hp, 6000.0)       # no regen yet (11000 - 5000)
+        g._apply_damage(a, 1000.0)                  # shield hit resets the delay
+        for _ in range(round(4.0 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(a.shield_hp, 5000.0)       # still inside the new delay
+        for _ in range(round(6.0 / game.TICK_DT)):
+            g.update()
+        self.assertGreater(a.shield_hp, 5000.0)     # regenerating again
+
+    def test_regen_shield_hull_damage_does_not_reset_delay(self):
+        g = self.make_regen_game()
+        a = g.ships["1"]
+        g._apply_damage(a, 11000.0)                 # break the shield
+        for _ in range(round(4.0 / game.TICK_DT)):  # 4s into the 6s delay
+            g.update()
+        self.assertGreater(a.shield_regen_ticks, 0)
+        g._apply_damage(a, 500.0)                   # hull damage while shield is empty
+        self.assertLess(a.hp, 10000.0)
+        self.assertEqual(a.shield_regen_ticks, round(2.0 / game.TICK_DT))  # delay untouched
+        for _ in range(round(2.0 / game.TICK_DT) + 2):  # wait out the remaining delay
+            g.update()
+        self.assertGreater(a.shield_hp, 0.0)        # regen proceeded without interruption
 
 
 class MissileTest(unittest.TestCase):

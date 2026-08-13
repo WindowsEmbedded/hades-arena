@@ -99,6 +99,7 @@ interface ShipSnap {
   shield_phase: string;
   shield_timer: number;
   shield_hp: number;
+  shield_regen_ticks: number;
 }
 
 interface ShotEvent {
@@ -205,6 +206,7 @@ interface RenderShip {
   shieldPhase: string;
   shieldTimer: number;
   shieldHp: number;
+  shieldRegenTicks: number;
 }
 
 interface Beam {
@@ -754,6 +756,7 @@ export class GameScreen {
           shieldPhase: s.shield_phase || 'ready',
           shieldTimer: s.shield_timer || 0,
           shieldHp: s.shield_hp || 0,
+          shieldRegenTicks: s.shield_regen_ticks || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -775,6 +778,7 @@ export class GameScreen {
       rs.shieldPhase = s.shield_phase || 'ready';
       rs.shieldTimer = s.shield_timer || 0;
       rs.shieldHp = s.shield_hp || 0;
+      rs.shieldRegenTicks = s.shield_regen_ticks || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -843,7 +847,7 @@ export class GameScreen {
       st.className = 'st';
       wrap.appendChild(st);
       if (ship.shieldType !== 'none' && key === ship.shieldType) {
-        if (own) {
+        if (own && ship.shieldType !== 'regen') {
           sq.classList.add('clickable');
           sq.addEventListener('click', () => this.send({ type: 'activate_shield' }));
         }
@@ -874,6 +878,16 @@ export class GameScreen {
         dim = 0.4;
       } else {
         shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
+    } else if (ship.shieldType === 'regen') {
+      const strength = SHIELDS.regen.strength || 11000;
+      shieldRatio = Math.max(0, Math.min(1, ship.shieldHp / strength));
+      if (ship.shieldHp >= strength) {
+        shieldStatus = '';
+      } else if ((ship.shieldRegenTicks || 0) > 0) {
+        shieldStatus = `恢复 ${ship.shieldRegenTicks.toFixed(1)}s`;
+      } else {
+        shieldStatus = '恢复中';
       }
     } else if (ship.shieldType === 'impulse') {
       const strength = SHIELDS.impulse.strength || 6390;
@@ -1456,6 +1470,23 @@ export class GameScreen {
         ctx.globalAlpha = 0.9;
         ctx.drawImage(this.shieldSprite, x - sd / 2, y - sd / 2, sd, sd);
         ctx.restore();
+        // regen shield: two very bright thick arcs on both sides, fading with shield amount
+        if (rs.shieldType === 'regen') {
+          const strength = SHIELDS.regen.strength || 11000;
+          const ratio = Math.max(0, Math.min(1, rs.shieldHp / strength));
+          ctx.strokeStyle = `rgba(255,255,255,${(0.95 * ratio).toFixed(3)})`;
+          ctx.lineWidth = 7;
+          ctx.lineCap = 'round';
+          ctx.shadowColor = `rgba(160,235,255,${(0.9 * ratio).toFixed(3)})`;
+          ctx.shadowBlur = 12;
+          for (const a0 of [0, Math.PI]) {
+            ctx.beginPath();
+            ctx.arc(x, y, 36, a0 - Math.PI * 0.22, a0 + Math.PI * 0.22);
+            ctx.stroke();
+          }
+          ctx.shadowBlur = 0;
+          ctx.lineCap = 'butt';
+        }
         // impulse shield: two blue arcs jumping to random positions
         if (rs.shieldType === 'impulse') {
           const tq = Math.floor(this.serverT / 0.4);

@@ -107,6 +107,7 @@ export const SHIELDS: Record<string, { label: string; range?: number; strength?:
   none: { label: '无护盾' },
   alpha: { label: '阿尔法护盾' },
   impulse: { label: '脉冲护盾', range: 80, strength: 6390 },
+  regen: { label: '再生护盾', strength: 11000 },
 };
 
 export const MODULE_ICONS: Record<string, string> = {
@@ -120,6 +121,7 @@ export const MODULE_ICONS: Record<string, string> = {
   rocket_launcher: 'img/Mod_BomberRocket_Icon.png',
   alpha: 'img/Mod_AlphaShield_Icon.png',
   impulse: 'img/Mod_ImpulseShield_Icon.png',
+  regen: 'img/Mod_PassiveShield_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;
