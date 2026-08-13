@@ -70,6 +70,7 @@ export const WEAPONS: Record<WeaponKey, {
   },
   dart_launcher: {
     label: '达特发射器',
+    dps: 1800,
     range: 234,
     interval: 10,
     maxTargets: 1,
@@ -77,6 +78,7 @@ export const WEAPONS: Record<WeaponKey, {
   },
   rocket_launcher: {
     label: '火箭发射器',
+    dps: 1641.7,
     range: 312,
     interval: 6,
     maxTargets: 1,

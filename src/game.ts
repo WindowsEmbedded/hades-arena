@@ -248,6 +248,7 @@ export class GameScreen {
   private lastCursor: { x: number; y: number } | null = null;
   private dragBelt: { x: number; y: number } | null = null;
   private selectMode: 'off' | 'picking' | 'confirming' = 'off';
+  private detailMode = false;
   private pickedBelt: { x: number; y: number } | null = null;
   private circle: CircleInfo | null = null;
   private hiddenBelts = new Set<number>();
@@ -325,6 +326,11 @@ export class GameScreen {
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
         this.send({ type: 'activate_shield' });
+        return;
+      }
+      if (e.key === 'F1') {
+        e.preventDefault();
+        this.detailMode = !this.detailMode;
         return;
       }
       if (e.key === 'F2') {
@@ -874,6 +880,7 @@ export class GameScreen {
     this.drawMap();
     this.drawCircle();
     this.drawBelts();
+    this.drawShieldAuras();
     this.drawRanges();
     this.drawWaypoints();
     this.drawPendingRoutes();
@@ -883,6 +890,7 @@ export class GameScreen {
     this.drawMissiles();
     this.drawExplosions();
     this.drawPulses();
+    this.drawDetails();
   }
 
   private drawMap(): void {
@@ -954,7 +962,28 @@ export class GameScreen {
     }
   }
 
+  private drawShieldAuras(): void {
+    const ctx = this.ctx;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive || rs.shieldType !== 'impulse' || rs.shieldPhase !== 'impulse') continue;
+      const ir = (SHIELDS.impulse.range || 0) * this.transform.scale;
+      if (ir <= 0) continue;
+      const sx = this.toScreenX(rs.cx);
+      const sy = this.toScreenY(rs.cy);
+      const own = rs.id === this.myShipId;
+      ctx.beginPath();
+      ctx.arc(sx, sy, ir, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(255,215,0,0.12)';
+      ctx.fill();
+      ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
+      ctx.lineWidth = own ? 1.5 : 1;
+      ctx.stroke();
+    }
+  }
+
   private drawRanges(): void {
+    // weapon attack ranges are part of the F1 detailed info overlay
+    if (!this.detailMode) return;
     const ctx = this.ctx;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
@@ -972,34 +1001,79 @@ export class GameScreen {
         ctx.fillStyle = 'rgba(0,0,0,0.6)';
         ctx.fill();
       }
-      // impulse shield pulse range: yellow semi-transparent circle, only in impulse phase
-      if (rs.shieldType === 'impulse' && rs.shieldPhase === 'impulse' && SHIELDS.impulse.range) {
-        const ir = SHIELDS.impulse.range * scale;
-        ctx.beginPath();
-        ctx.arc(sx, sy, ir, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255,215,0,0.12)';
-        ctx.fill();
-        ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
-        ctx.lineWidth = own ? 1.5 : 1;
-        ctx.stroke();
-      }
-      // attack range (white)
+      // attack range: colorless semi-transparent circle, no dashed border
       const r = w.range * scale;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fillStyle = own ? 'rgba(255,255,255,0.06)' : 'rgba(255,255,255,0.03)';
       ctx.fill();
-      ctx.strokeStyle = own ? 'rgba(255,255,255,0.4)' : 'rgba(255,255,255,0.22)';
-      ctx.setLineDash([6, 6]);
-      ctx.lineWidth = own ? 1.5 : 1;
-      ctx.stroke();
-      ctx.setLineDash([]);
       if (own) {
         ctx.font = '12px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = 'rgba(255,255,255,0.85)';
         ctx.fillText(`射程 ${w.range} AU`, sx, sy - r - 8);
       }
+    }
+  }
+
+  private shipDps(rs: RenderShip): number {
+    const w = WEAPONS[rs.weapon as WeaponKey];
+    const mult = rs.damageMult || 1;
+    if (rs.weapon === 'laser' || rs.weapon === 'dual_laser') {
+      const ramp = w.ramp || [];
+      const rampTime = rs.weapon === 'laser'
+        ? rs.laserRamp
+        : Math.max(0, ...rs.dualRamps);
+      return rampDps(rampTime, ramp) * mult;
+    }
+    if (rs.weapon === 'barrage') {
+      let extras = 0;
+      if (w.addDpsPerTarget && w.maxExtraTargets) {
+        for (const o of this.ships.values()) {
+          if (!o.alive || o.playerId === rs.playerId || o.id === rs.targetId) continue;
+          if (Math.hypot(o.cx - rs.cx, o.cy - rs.cy) <= w.range) extras++;
+        }
+        extras = Math.min(w.maxExtraTargets, extras);
+      }
+      return ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
+    }
+    return (w.dps || 0) * mult;
+  }
+
+  private drawDetails(): void {
+    if (!this.detailMode) return;
+    const ctx = this.ctx;
+    ctx.font = '11px sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const own = rs.id === this.myShipId;
+      const lines: string[] = [];
+      lines.push(`生命 ${Math.ceil(rs.hp)}/${rs.maxHp}`);
+      if (rs.shieldType !== 'none') {
+        if (rs.shieldType === 'alpha') {
+          lines.push(rs.shieldPhase === 'active'
+            ? '护盾 无敌'
+            : rs.shieldPhase === 'cooling'
+              ? `护盾 冷却 ${rs.shieldTimer.toFixed(1)}s`
+              : '护盾 可用');
+        } else {
+          const strength = SHIELDS[rs.shieldType]?.strength || 0;
+          lines.push(`护盾 ${Math.ceil(rs.shieldHp)}/${strength}`);
+        }
+      }
+      lines.push(`DPS ${this.shipDps(rs).toFixed(0)}`);
+      const sx = this.toScreenX(rs.cx);
+      const sy = this.toScreenY(rs.cy);
+      const x = sx + SPRITE_W_PX / 2 + 5;
+      const y = sy - SPRITE_H_PX / 2;
+      let tw = 0;
+      for (const ln of lines) tw = Math.max(tw, ctx.measureText(ln).width);
+      ctx.fillStyle = 'rgba(8,13,24,0.55)';
+      ctx.fillRect(x - 4, y - 2, tw + 10, lines.length * 14 + 4);
+      ctx.fillStyle = own ? '#7fd4f7' : '#ff8bb0';
+      lines.forEach((ln, i) => ctx.fillText(ln, x, y + i * 14));
     }
   }
 
