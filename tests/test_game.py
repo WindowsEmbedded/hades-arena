@@ -708,6 +708,33 @@ class CircleTest(unittest.TestCase):
             self.assertLessEqual(d, game.CENTER_BELT_MAX_DIST)
             self.assertGreater(d - game.PARK_OFFSET_AU, game.CIRCLE_MIN_RADIUS)
 
+    def test_center_belts_form_equilateral_triangle(self):
+        ninth_radius = game.CIRCLE_MIN_RADIUS + game.CIRCLE_SHRINK_AMOUNT
+        rng = random.Random(42)
+        for _ in range(30):
+            belts = game.generate_belts(rng)
+            centers = {game.hex_center(q, r): (q, r) for q, r, _k in game.sector_centers()}
+            center_belts = [
+                b for b in belts
+                if centers[min(centers, key=lambda c: math.hypot(b["x"] - c[0], b["y"] - c[1]))] == (0, 0)
+            ]
+            self.assertEqual(len(center_belts), 3)
+            pts = [(b["x"], b["y"]) for b in center_belts]
+            side = [math.hypot(pts[i][0] - pts[(i + 1) % 3][0], pts[i][1] - pts[(i + 1) % 3][1])
+                    for i in range(3)]
+            # evenly spaced on the same circle -> equilateral triangle
+            self.assertAlmostEqual(side[0], side[1], delta=0.5)
+            self.assertAlmostEqual(side[1], side[2], delta=0.5)
+            radii = [math.hypot(x, y) for x, y in pts]
+            self.assertAlmostEqual(radii[0], radii[1], delta=0.5)
+            self.assertAlmostEqual(radii[1], radii[2], delta=0.5)
+            # exactly the 10th shrink removes the parked ships: outside 80 AU,
+            # but still inside the 9th circle
+            for b in center_belts:
+                d = math.hypot(b["x"], b["y"])
+                self.assertGreater(d - game.PARK_OFFSET_AU, game.CIRCLE_MIN_RADIUS)
+                self.assertLessEqual(d + game.PARK_OFFSET_AU, ninth_radius + 0.5)
+
     def test_11th_shrink_removes_everything(self):
         g = make_game(["battery", "battery"], positions=[(80.0, 0.0), (-80.0, 0.0)])
         for _ in range(4500):  # 225s

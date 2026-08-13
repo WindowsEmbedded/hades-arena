@@ -27,9 +27,11 @@ MATCH_SECONDS = 220.0      # Blue Star Lifetime
 CIRCLE_CENTER = (0.0, 0.0)
 CIRCLE_SHRINK_INTERVAL = 20.0
 CIRCLE_MIN_RADIUS = 80.0   # 10th shrink lands exactly on 80 AU
-# center-sector belts: parked ships (35 AU below) must be outside the 10th circle
+# center-sector belts: 3 belts on an equilateral triangle around the center;
+# parked ships (35 AU below) must be outside the 10th circle (80 AU) yet still
+# inside the 9th circle, so exactly the 10th shrink removes them
 CENTER_BELT_MIN_DIST = 120.0
-CENTER_BELT_MAX_DIST = 150.0
+CENTER_BELT_MAX_DIST = 146.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
@@ -187,10 +189,11 @@ def generate_belts(rng: Optional[random.Random] = None) -> List[Dict[str, Any]]:
     for q, r, k in sector_centers():
         cx, cy = hex_center(q, r)
         if k == 0:
-            count = 3
-            for _ in range(count):
-                ang = rng.uniform(0.0, 2.0 * math.pi)
-                rad = rng.uniform(CENTER_BELT_MIN_DIST, CENTER_BELT_MAX_DIST)
+            # 3 belts evenly spaced 120° apart on a circle: an equilateral triangle
+            rad = rng.uniform(CENTER_BELT_MIN_DIST, CENTER_BELT_MAX_DIST)
+            start = rng.uniform(0.0, 2.0 * math.pi)
+            for i in range(3):
+                ang = start + 2.0 * math.pi * i / 3.0
                 x, y = cx + math.cos(ang) * rad, cy + math.sin(ang) * rad
                 belts.append({"id": bid, "x": round(x, 1), "y": round(y, 1), "hidden": False})
                 bid += 1
