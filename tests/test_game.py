@@ -412,6 +412,27 @@ class MissileMultiTargetTest(unittest.TestCase):
         self.assertIn("max_hp", ms)
         self.assertGreater(ms["max_hp"], 0)
 
+    def test_snapshot_targets_include_all_multi_targets(self):
+        g = make_game(["mass_battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (80.0, 0.0), (0.0, 80.0)])
+        g.ships["1"].fire_ticks = 10 ** 9
+        ms = game.Missile(id=1, from_id="2", x=70.0, y=0.0, dest_x=70.0, dest_y=1000.0,
+                          weapon="dart_launcher", speed=25.0, damage=0.0, blast=0.0, hp=250.0)
+        g.missiles.append(ms)
+        targets = next(x for x in g.snapshot()["ships"] if x["id"] == "1")["targets"]
+        self.assertIn("2", targets)   # enemy ship
+        self.assertIn("3", targets)   # second enemy ship
+        self.assertIn("m1", targets)  # hostile missile
+
+    def test_snapshot_targets_include_intercepted_missile(self):
+        g = make_game(["battery", "dart_launcher"], positions=[(0.0, 0.0), (200.0, 0.0)])
+        g.ships["1"].fire_ticks = 10 ** 9
+        ms = game.Missile(id=1, from_id="2", x=50.0, y=0.0, dest_x=50.0, dest_y=1000.0,
+                          weapon="dart_launcher", speed=25.0, damage=0.0, blast=0.0, hp=250.0)
+        g.missiles.append(ms)
+        targets = next(x for x in g.snapshot()["ships"] if x["id"] == "1")["targets"]
+        self.assertEqual(targets, ["m1"])
+
 
 class PulseTest(unittest.TestCase):
     def test_pulse_aoe_hits_all_enemies_in_range_every_12s(self):

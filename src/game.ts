@@ -89,6 +89,7 @@ interface ShipSnap {
   weapon: string;
   alive: boolean;
   target_id: string | null;
+  targets: string[];
   waypoints: Array<[number, number]>;
   pending_dest: [number, number] | null;
   laser_ramp: number;
@@ -198,6 +199,7 @@ interface RenderShip {
   pendingDest: [number, number] | null;
   playerId: number;
   targetId: string | null;
+  targets: string[];
   laserRamp: number;
   dualRamps: number[];
   damageMult: number;
@@ -748,6 +750,7 @@ export class GameScreen {
           hp: s.hp, maxHp: s.max_hp, alive: s.alive, waypoints: [],
           pendingDest: s.pending_dest,
           playerId: s.player_id, targetId: s.target_id,
+          targets: s.targets || [],
           laserRamp: s.laser_ramp || 0,
           dualRamps: s.dual_ramps || [0, 0],
           damageMult: s.damage_mult || 1,
@@ -770,6 +773,7 @@ export class GameScreen {
       rs.pendingDest = s.pending_dest;
       rs.playerId = s.player_id;
       rs.targetId = s.target_id;
+      rs.targets = s.targets || [];
       rs.laserRamp = s.laser_ramp || 0;
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
@@ -929,6 +933,7 @@ export class GameScreen {
       return;
     }
     this.hudPanelEl.style.display = 'flex';
+    this.moduleIconsEl.style.display = shown.kind === 'ship' ? 'flex' : 'none';
     // title + status of the shown target
     if (shown.kind === 'missile') {
       this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
@@ -1520,27 +1525,37 @@ export class GameScreen {
   private drawSelectedTarget(): void {
     if (this.inspected?.kind !== 'ship') return;
     const sel = this.ships.get(this.inspected.id);
-    if (!sel || !sel.alive || !sel.targetId) return;
-    const tgt = this.ships.get(sel.targetId);
-    if (!tgt || !tgt.alive) return;
+    if (!sel || !sel.alive || !sel.targets || sel.targets.length === 0) return;
     const ctx = this.ctx;
     const x0 = this.toScreenX(sel.cx);
     const y0 = this.toScreenY(sel.cy);
-    const x1 = this.toScreenX(tgt.cx);
-    const y1 = this.toScreenY(tgt.cy);
-    ctx.beginPath();
-    ctx.setLineDash([6, 5]);
-    ctx.strokeStyle = 'rgba(255,215,0,0.8)';
-    ctx.lineWidth = 1.5;
-    ctx.moveTo(x0, y0);
-    ctx.lineTo(x1, y1);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.arc(x1, y1, 5, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(255,215,0,0.95)';
-    ctx.lineWidth = 1.5;
-    ctx.stroke();
+    for (const tid of sel.targets) {
+      let tx: number | null = null;
+      let ty: number | null = null;
+      if (tid.startsWith('m')) {
+        const ms = this.missiles.find((m) => `m${m.id}` === tid);
+        if (ms) { tx = ms.x; ty = ms.y; }
+      } else {
+        const tgt = this.ships.get(tid);
+        if (tgt && tgt.alive) { tx = tgt.cx; ty = tgt.cy; }
+      }
+      if (tx === null || ty === null) continue;
+      const x1 = this.toScreenX(tx);
+      const y1 = this.toScreenY(ty);
+      ctx.beginPath();
+      ctx.setLineDash([6, 5]);
+      ctx.strokeStyle = 'rgba(255,215,0,0.8)';
+      ctx.lineWidth = 1.5;
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(x1, y1, 5, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,215,0,0.95)';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
   }
 
   private drawShipWarnings(): void {

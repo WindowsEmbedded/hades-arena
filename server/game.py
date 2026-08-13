@@ -653,6 +653,31 @@ class Game:
         items.sort(key=lambda it: _dist(ship.x, ship.y, it[1].x, it[1].y))
         return items[: w["max_targets"]]
 
+    def _current_targets(self, ship: Ship) -> List[str]:
+        """Target ids the ship is currently attacking: its locked ship target,
+        multi-target extras (ships + missiles), or the missile it intercepts when idle."""
+        w = WEAPONS[ship.weapon]
+        targets: List[str] = []
+        tgt = self.ships.get(ship.target_id) if ship.target_id else None
+        if tgt is not None and tgt.alive and _dist(ship.x, ship.y, tgt.x, tgt.y) <= w["range"]:
+            targets.append(tgt.id)
+        if w["max_targets"] > 1:
+            for tid, _obj in self._multi_targets(ship, w):
+                if tid not in targets:
+                    targets.append(tid)
+            targets = targets[: w["max_targets"]]
+        elif not targets and "missile" not in w and ship.weapon != "pulse":
+            # single-target weapon with no ship target: intercept the nearest missile
+            hostile = [
+                ms for ms in self.missiles
+                if self._missile_owner(ms) != ship.player_id
+                and _dist(ship.x, ship.y, ms.x, ms.y) <= w["range"]
+            ]
+            if hostile:
+                ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
+                targets.append(f"m{ms.id}")
+        return targets
+
     def _apply_target_damage(self, ship: Ship, target: Any, dmg: float) -> None:
         if isinstance(target, Missile):
             target.hp -= dmg
@@ -893,6 +918,7 @@ class Game:
                 "weapon": s.weapon,
                 "alive": s.alive,
                 "target_id": s.target_id,
+                "targets": self._current_targets(s),
                 "laser_ramp": round(s.laser_ramp, 2),
                 "fire_ticks": s.fire_ticks,
                 "shield": s.shield,
