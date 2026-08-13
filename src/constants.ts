@@ -132,6 +132,7 @@ export const WEAPONS: Record<WeaponKey, {
     label: '轰炸火箭', hidden: true,
     dps: 83.3, range: 400, interval: 24, maxTargets: 1,
     missileSpeed: 25, missileDamage: 2000, blast: 120,
+    suppressionBlast: 60, suppressionDamage: 500,
   },
   phoenix_dual_laser: {
     label: '凤凰双联激光', hidden: true,
