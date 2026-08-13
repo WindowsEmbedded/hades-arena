@@ -1,4 +1,4 @@
-import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS } from './constants.js';
+import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS } from './constants.js';
 
 function $<T extends HTMLElement>(doc: Document, id: string): T {
   const el = doc.getElementById(id);
@@ -12,7 +12,7 @@ interface LobbyState {
   target_count: number;
   cerberus_level?: string;
   host_id: number | null;
-  players: Array<{ id: number; name: string; weapon: string; shield: string; host: boolean }>;
+  players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; host: boolean }>;
 }
 
 export class Lobby {
@@ -21,11 +21,13 @@ export class Lobby {
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
   private onShieldChange?: (shield: string) => void;
+  private onModuleChange?: (slot: number, module: string) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
   private weapon: HTMLSelectElement;
   private shield: HTMLSelectElement;
+  private moduleSelects: HTMLSelectElement[] = [];
   private connectBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
@@ -46,11 +48,13 @@ export class Lobby {
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
     onShieldChange?: (shield: string) => void;
+    onModuleChange?: (slot: number, module: string) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
     this.weapon = $(doc, 'weapon');
     this.shield = $(doc, 'shield');
+    this.moduleSelects = [1, 2, 3, 4].map((n) => $(doc, `module${n}`));
     this.connectBtn = $(doc, 'connectBtn');
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
@@ -64,6 +68,7 @@ export class Lobby {
     this.onTestWindow = opts.onTestWindow;
     this.onWeaponChange = opts.onWeaponChange;
     this.onShieldChange = opts.onShieldChange;
+    this.onModuleChange = opts.onModuleChange;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -84,6 +89,23 @@ export class Lobby {
       this.shield.appendChild(opt);
     }
     if (opts.defaultShield) this.shield.value = opts.defaultShield;
+    for (const [i, sel] of this.moduleSelects.entries()) {
+      sel.replaceChildren();
+      const empty = doc.createElement('option');
+      empty.value = '';
+      empty.textContent = '无';
+      sel.appendChild(empty);
+      for (const key of COMBAT_MODULE_KEYS) {
+        const opt = doc.createElement('option');
+        opt.value = key;
+        opt.textContent = COMBAT_MODULES[key].label;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        this.updateModuleOptions();
+        this.onModuleChange?.(i, sel.value);
+      });
+    }
     if (opts.defaultName) this.playerName.value = opts.defaultName;
 
     this.targetCount.replaceChildren();
@@ -128,6 +150,7 @@ export class Lobby {
     this.shield.addEventListener('change', () => {
       this.onShieldChange?.(this.shield.value);
     });
+    this.updateModuleOptions();
 
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
@@ -138,6 +161,16 @@ export class Lobby {
 
   setMyId(id: number): void {
     this.myId = id;
+  }
+
+  private updateModuleOptions(): void {
+    const chosen = this.moduleSelects.map((s) => s.value).filter(Boolean);
+    for (const sel of this.moduleSelects) {
+      for (const opt of [...sel.options]) {
+        if (opt.value === '') continue;
+        opt.disabled = chosen.includes(opt.value) && sel.value !== opt.value;
+      }
+    }
   }
 
   render(state: LobbyState): void {
@@ -163,6 +196,13 @@ export class Lobby {
     this.hostControls.style.display = state.status === 'playing' ? 'none'
       : isHost ? 'block' : 'none';
     this.targetCount.value = String(state.target_count);
+    const me = state.players.find((p) => p.id === this.myId);
+    if (me && me.combat_modules) {
+      for (const [i, sel] of this.moduleSelects.entries()) {
+        sel.value = me.combat_modules[i] || '';
+      }
+      this.updateModuleOptions();
+    }
 
     if (state.status === 'playing') {
       this.statusEl.textContent = '对战中…';

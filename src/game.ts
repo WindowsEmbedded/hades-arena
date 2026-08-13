@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, WeaponKey } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -106,6 +106,15 @@ interface ShipSnap {
   chain_linked_to: string | null;
   cerberus_type?: string | null;
   cerberus_sector?: [number, number] | null;
+  combat_modules?: string[];
+  emp_ticks?: number;
+  emp_cd?: number;
+  fortify_ticks?: number;
+  fortify_cd?: number;
+  teleport_phase?: string;
+  teleport_ticks?: number;
+  teleport_cd?: number;
+  teleport_target?: [number, number] | null;
 }
 
 interface ShotEvent {
@@ -130,6 +139,7 @@ interface MissileSnap {
   weapon: string;
   hp: number;
   max_hp: number;
+  emp_ticks?: number;
 }
 
 interface Explosion {
@@ -219,6 +229,15 @@ interface RenderShip {
   chainLinkedTo: string | null;
   cerberusType: string | null;
   cerberusSector: [number, number] | null;
+  combatModules: string[];
+  empTicks: number;
+  empCd: number;
+  fortifyTicks: number;
+  fortifyCd: number;
+  teleportPhase: string;
+  teleportTicks: number;
+  teleportCd: number;
+  teleportTarget: [number, number] | null;
 }
 
 interface Beam {
@@ -263,6 +282,10 @@ export class GameScreen {
   private lastCursor: { x: number; y: number } | null = null;
   private dragBelt: { x: number; y: number } | null = null;
   private selectMode: 'off' | 'picking' | 'confirming' = 'off';
+  private teleportPicking = false;
+  private hoveredModule: string | null = null;
+  private moduleStatusEls: Record<string, HTMLSpanElement> = {};
+  private moduleSquares: Record<string, HTMLDivElement> = {};
   private detailMode = false;
   private pickedBelt: { x: number; y: number } | null = null;
   private circle: CircleInfo | null = null;
@@ -547,6 +570,19 @@ export class GameScreen {
       this.pressPos = { x: e.clientX, y: e.clientY };
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
+      if (this.teleportPicking) {
+        const belt = this.nearestBelt(wx, wy);
+        if (belt && me && me.alive) {
+          const dist = Math.hypot(belt.x - me.cx, belt.y - me.cy);
+          if (dist <= (COMBAT_MODULES.teleport.range || 1400)) {
+            this.send({ type: 'set_teleport_target', x: belt.x, y: belt.y });
+            this.teleportPicking = false;
+            this.updateSelHint();
+            return;
+          }
+        }
+        return;
+      }
       if (this.selectMode === 'picking') {
         const belt = this.nearestBelt(wx, wy);
         if (belt && me && me.alive) {
@@ -670,6 +706,51 @@ export class GameScreen {
     this.updateSelHint();
   }
 
+  private sectorOf(x: number, y: number): string | null {
+    let best: string | null = null;
+    let bestD = Infinity;
+    for (const sec of this.map.sectors) {
+      const d = (sec.x - x) ** 2 + (sec.y - y) ** 2;
+      if (d < bestD) { bestD = d; best = `${sec.q},${sec.r}`; }
+    }
+    return best;
+  }
+
+  private solitudeActive(ship: RenderShip): boolean {
+    if (!ship.combatModules.includes('solitude')) return false;
+    const sec = this.sectorOf(ship.cx, ship.cy);
+    if (!sec) return false;
+    let foes = 0;
+    for (const o of this.ships.values()) {
+      if (!o.alive || o.playerId === ship.playerId) continue;
+      if (this.sectorOf(o.cx, o.cy) === sec) foes++;
+    }
+    return foes === 1;
+  }
+
+  private moduleStatusText(ship: RenderShip, key: string): string {
+    if (key === 'emp') return ship.empCd > 0 ? `CD ${ship.empCd.toFixed(1)}s` : '可用';
+    if (key === 'fortify') {
+      if (ship.fortifyTicks > 0) return `激活 ${ship.fortifyTicks.toFixed(1)}s`;
+      return ship.fortifyCd > 0 ? `CD ${ship.fortifyCd.toFixed(1)}s` : '可用';
+    }
+    if (key === 'teleport') {
+      if (ship.teleportPhase === 'prep') return `准备 ${ship.teleportTicks.toFixed(1)}s`;
+      if (ship.teleportPhase === 'cooldown') return `CD ${ship.teleportCd.toFixed(1)}s`;
+      return '可用';
+    }
+    if (key === 'solitude') return this.solitudeActive(ship) ? '生效' : '未生效';
+    return '';
+  }
+
+  private handleTeleportClick(): void {
+    const me = this.ships.get(this.myShipId);
+    if (!me || !me.alive || me.teleportPhase !== 'ready') return;
+    this.send({ type: 'activate_module', module: 'teleport' });
+    this.teleportPicking = true;
+    this.updateSelHint();
+  }
+
   private shipStatusText(me: RenderShip): string {
     if (!me.alive) return '已阵亡';
     const hasVisibleBelt = (x: number, y: number): boolean => {
@@ -704,6 +785,11 @@ export class GameScreen {
   }
 
   private handleF3OrEsc(): void {
+    if (this.teleportPicking) {
+      this.teleportPicking = false;
+      this.updateSelHint();
+      return;
+    }
     if (this.selectMode !== 'off') {
       this.selectMode = 'off';
       this.pickedBelt = null;
@@ -771,6 +857,13 @@ export class GameScreen {
   }
 
   private updateSelHint(): void {
+    if (this.teleportPicking) {
+      this.selHintEl.textContent = '请单击选择传送目标小行星带（ESC 取消）';
+      this.selHintEl.style.display = 'block';
+      this.confirmRowEl.style.display = 'none';
+      this.hintEl.style.display = 'none';
+      return;
+    }
     if (this.selectMode === 'picking') {
       this.selHintEl.textContent = '请单击选择小行星（ESC/F3 取消）';
       this.selHintEl.style.display = 'block';
@@ -823,6 +916,15 @@ export class GameScreen {
           chainLinkedTo: s.chain_linked_to || null,
           cerberusType: s.cerberus_type || null,
           cerberusSector: s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null,
+          combatModules: s.combat_modules || [],
+          empTicks: s.emp_ticks || 0,
+          empCd: s.emp_cd || 0,
+          fortifyTicks: s.fortify_ticks || 0,
+          fortifyCd: s.fortify_cd || 0,
+          teleportPhase: s.teleport_phase || 'ready',
+          teleportTicks: s.teleport_ticks || 0,
+          teleportCd: s.teleport_cd || 0,
+          teleportTarget: s.teleport_target ? [s.teleport_target[0], s.teleport_target[1]] : null,
         };
         this.ships.set(s.id, rs);
       }
@@ -851,6 +953,15 @@ export class GameScreen {
       rs.chainLinkedTo = s.chain_linked_to || null;
       rs.cerberusType = s.cerberus_type || null;
       rs.cerberusSector = s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null;
+      rs.combatModules = s.combat_modules || [];
+      rs.empTicks = s.emp_ticks || 0;
+      rs.empCd = s.emp_cd || 0;
+      rs.fortifyTicks = s.fortify_ticks || 0;
+      rs.fortifyCd = s.fortify_cd || 0;
+      rs.teleportPhase = s.teleport_phase || 'ready';
+      rs.teleportTicks = s.teleport_ticks || 0;
+      rs.teleportCd = s.teleport_cd || 0;
+      rs.teleportTarget = s.teleport_target ? [s.teleport_target[0], s.teleport_target[1]] : null;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -885,6 +996,10 @@ export class GameScreen {
           color: ev.from === this.myShipId ? '#80D8FB' : '#FF608E',
           t0: now,
         });
+      } else if (ev.kind === 'emp') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 120, color: 'rgba(128,216,251,0.9)', t0: now });
+      } else if (ev.kind === 'teleport') {
+        this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: 'teleport' });
       }
     }
     if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
@@ -898,6 +1013,8 @@ export class GameScreen {
     this.shieldSquareEl = null;
     this.weaponStatusEl = null;
     this.chainIconImgEl = null;
+    this.moduleStatusEls = {};
+    this.moduleSquares = {};
     if (!ship) {
       this.moduleIconsEl.style.display = 'none';
       return;
@@ -906,6 +1023,7 @@ export class GameScreen {
     const own = ship.id === this.myShipId;
     const keys: string[] = [ship.weapon];
     if (ship.shieldType && ship.shieldType !== 'none') keys.push(ship.shieldType);
+    for (const m of ship.combatModules || []) keys.push(m);
     for (const key of keys) {
       const wrap = document.createElement('div');
       wrap.className = 'modIcon';
@@ -926,6 +1044,18 @@ export class GameScreen {
         }
         this.shieldStatusEl = st;
         this.shieldSquareEl = sq;
+      } else if (key in COMBAT_MODULES) {
+        this.moduleStatusEls[key] = st;
+        this.moduleSquares[key] = sq;
+        sq.addEventListener('mouseenter', () => { this.hoveredModule = key; });
+        sq.addEventListener('mouseleave', () => { if (this.hoveredModule === key) this.hoveredModule = null; });
+        if (own && key !== 'solitude') {
+          sq.classList.add('clickable');
+          sq.addEventListener('click', () => {
+            if (key === 'teleport') this.handleTeleportClick();
+            else this.send({ type: 'activate_module', module: key });
+          });
+        }
       } else if (key === ship.weapon) {
         this.weaponStatusEl = st;
         if (ship.weapon === 'chain_ray') {
@@ -1058,11 +1188,15 @@ export class GameScreen {
     // title + status of the shown target
     if (shown.kind === 'missile') {
       this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
-      this.shipStatusEl.textContent = '飞向目标';
+      this.shipStatusEl.textContent = (shown.ms.emp_ticks || 0) > 0
+        ? `已瘫痪 ${((shown.ms.emp_ticks || 0) * 0.05).toFixed(1)}s`
+        : '飞向目标';
     } else {
       const ship = shown.ship;
       this.shipTitleEl.textContent = ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
-      this.shipStatusEl.textContent = this.shipStatusText(ship);
+      this.shipStatusEl.textContent = ship.empTicks > 0
+        ? `已瘫痪 ${(ship.empTicks * 0.05).toFixed(1)}s`
+        : this.shipStatusText(ship);
     }
     if (this.detailMode) this.updateDetailPanel();
     // sail/confirm only apply to the own ship
@@ -1071,7 +1205,9 @@ export class GameScreen {
     this.confirmRowEl.style.display = this.selectMode === 'confirming' && showingOwnShip ? 'flex' : 'none';
     // module icons follow the shown target (hidden for missiles)
     const iconShip = shown.kind === 'ship' ? shown.ship : null;
-    const iconsKey = iconShip ? `ship:${iconShip.id}` : 'none';
+    const iconsKey = iconShip
+      ? `ship:${iconShip.id}:${(iconShip.combatModules || []).join(',')}`
+      : 'none';
     if (this.iconsKey !== iconsKey) {
       this.iconsKey = iconsKey;
       this.buildModuleIcons(iconShip);
@@ -1125,6 +1261,10 @@ export class GameScreen {
     }
     if (this.shieldStatusEl) this.shieldStatusEl.textContent = shield.text;
     if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(shield.dim);
+    for (const key of ship.combatModules || []) {
+      const el = this.moduleStatusEls[key];
+      if (el) el.textContent = this.moduleStatusText(ship, key);
+    }
   }
 
   showGameOver(ranking: RankingRow[]): void {
@@ -1440,6 +1580,47 @@ export class GameScreen {
         ctx.fillText(`射程 ${effRange} AU`, sx, sy - r - 8);
       }
     }
+    // combat module ranges: only while hovering the module icon
+    if (this.hoveredModule && this.inspected?.kind === 'ship') {
+      const rs = this.ships.get(this.inspected.id);
+      if (rs && rs.alive && rs.combatModules.includes(this.hoveredModule)) {
+        const hx = this.toScreenX(rs.cx);
+        const hy = this.toScreenY(rs.cy);
+        if (this.hoveredModule === 'emp') {
+          const er = (COMBAT_MODULES.emp.range || 120) * this.transform.scale;
+          ctx.beginPath();
+          ctx.arc(hx, hy, er, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(128,216,251,0.6)';
+          ctx.setLineDash([4, 4]);
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        } else if (this.hoveredModule === 'teleport') {
+          const tr = (COMBAT_MODULES.teleport.range || 1400) * this.transform.scale;
+          ctx.beginPath();
+          ctx.arc(hx, hy, tr, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+          ctx.setLineDash([6, 6]);
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+    }
+    // teleport target picking: always show the own ship's radius
+    if (this.teleportPicking) {
+      const me = this.ships.get(this.myShipId);
+      if (me && me.alive) {
+        const tr = (COMBAT_MODULES.teleport.range || 1400) * this.transform.scale;
+        ctx.beginPath();
+        ctx.arc(this.toScreenX(me.cx), this.toScreenY(me.cy), tr, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
   }
 
   private shipDps(rs: RenderShip): number {
@@ -1550,6 +1731,12 @@ export class GameScreen {
         this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
         this.addDetailRow(panel, '射程', `${w.range} AU`);
         this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+      }
+      if (ship.combatModules && ship.combatModules.length > 0) {
+        const mods = ship.combatModules
+          .map((k) => `${COMBAT_MODULES[k]?.label || k}·${this.moduleStatusText(ship, k)}`)
+          .join('，');
+        this.addDetailRow(panel, '战斗模组', mods);
       }
     }
     panel.hidden = false;
@@ -1867,6 +2054,29 @@ export class GameScreen {
             ctx.lineCap = 'butt';
           }
         }
+      }
+
+      // EMP: two screen-fixed red arcs, blinking (fade in/out), not ship-rotated
+      if (rs.empTicks > 0) {
+        const blink = 0.3 + 0.5 * Math.abs(Math.sin(this.serverT * 4));
+        ctx.strokeStyle = `rgba(255,80,100,${blink.toFixed(3)})`;
+        ctx.lineWidth = 4;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.arc(x, y, 34, Math.PI * 0.55, Math.PI * 1.45);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, 34, -Math.PI * 0.45, Math.PI * 0.45);
+        ctx.stroke();
+        ctx.lineCap = 'butt';
+      }
+      // Fortify: orange glow ring while active
+      if (rs.fortifyTicks > 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 30, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,170,60,0.85)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
       }
 
       // HP bar (fixed pixel size)

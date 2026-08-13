@@ -1873,5 +1873,150 @@ class CerberusTest(unittest.TestCase):
         self.assertEqual(len(sentinels), 3)
 
 
+class CombatModuleTest(unittest.TestCase):
+    def make_module_game(self, weapons, positions, modules):
+        players = [
+            SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
+                            combat_modules=list(modules[i]))
+            for i in range(len(weapons))
+        ]
+        return game.Game(players, spawn_positions=positions)
+
+    def test_combat_module_equip_and_activate(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 0.0)],
+                                  [["emp", "fortify", "solitude", "teleport"], []])
+        a = g.ships["1"]
+        self.assertEqual(a.combat_modules, ["emp", "fortify", "solitude", "teleport"])
+        self.assertTrue(g.activate_module("1", "emp"))
+        self.assertFalse(g.activate_module("1", "solitude"))  # passive: cannot activate
+        self.assertFalse(g.activate_module("2", "emp"))  # not equipped
+
+    def test_emp_disables_enemies(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (100.0, 0.0), (300.0, 200.0)],
+                                  [["emp"], [], []])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_module("1", "emp")
+        self.assertEqual(b.emp_ticks, round(12.5 / game.TICK_DT))
+        self.assertEqual(c.emp_ticks, 0)  # outside the 120 AU radius
+        b.waypoints = [(200.0, 0.0)]
+        for _ in range(10):
+            g.update()
+        self.assertEqual(b.emp_ticks, round(12.5 / game.TICK_DT) - 10)
+        self.assertAlmostEqual(b.x, 100.0, places=1)  # cannot move
+        self.assertEqual(a.hp, 10000.0)  # b cannot fire
+
+    def test_emp_cd_from_activation(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["emp"], []])
+        g.activate_module("1", "emp")
+        self.assertFalse(g.activate_module("1", "emp"))  # cooling down
+        for _ in range(round(60.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertTrue(g.activate_module("1", "emp"))
+
+    def test_emp_freezes_missiles(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["emp"], []])
+        a = g.ships["1"]
+        g.missiles.append(game.Missile(
+            id=1, from_id="2", x=50.0, y=0.0, dest_x=200.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=1000.0, max_hp=1000.0))
+        g.activate_module("1", "emp")
+        for _ in range(10):
+            g.update()
+        ms = g.missiles[0]
+        self.assertEqual(ms.emp_ticks, round(12.5 / game.TICK_DT) - 10)
+        self.assertAlmostEqual(ms.x, 50.0, places=1)  # frozen in place
+
+    def test_solitude_condition(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (100.0, 0.0), (300.0, 200.0)],
+                                  [["solitude"], [], []])
+        a = g.ships["1"]
+        g.update()
+        self.assertAlmostEqual(a.damage_mult, 2.03)  # exactly one enemy in the sector
+        g.ships["3"].x, g.ships["3"].y = 120.0, 0.0  # second enemy enters the sector
+        g.update()
+        self.assertAlmostEqual(a.damage_mult, 1.0)
+        g.ships["2"].x, g.ships["2"].y = 400.0, 0.0
+        g.ships["3"].x, g.ships["3"].y = 400.0, 200.0  # no enemies left in the sector
+        g.update()
+        self.assertAlmostEqual(a.damage_mult, 1.0)
+
+    def test_fortify_immobilizes_and_boosts(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["fortify"], []])
+        a = g.ships["1"]
+        g.activate_module("1", "fortify")
+        self.assertEqual(a.fortify_ticks, round(12.0 / game.TICK_DT))
+        self.assertEqual(a.fortify_cd_ticks, round(60.0 / game.TICK_DT))
+        a.waypoints = [(200.0, 0.0)]
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(a.damage_mult, 1.6)
+        self.assertAlmostEqual(a.x, 0.0, places=1)  # immobilized
+        for _ in range(round(12.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertAlmostEqual(a.damage_mult, 1.0)
+        self.assertGreater(a.fortify_cd_ticks, 0)  # still cooling down
+
+    def test_fortify_taunts_cerberus(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (80.0, 0.0), (120.0, 0.0)],
+                                  [[], ["fortify"], []])
+        g._add_cerberus("colossus", 0.0, 0.0, 0, 0, exact=True)
+        col = g.ships["c1"]
+        col.x, col.y = 0.0, 0.0
+        g.activate_module("2", "fortify")
+        for _ in range(10):
+            g.update()
+        self.assertEqual(col.target_id, "2")  # switches to the fortified ship
+
+    def test_teleport_to_belt(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["teleport"], []])
+        a = g.ships["1"]
+        self.assertTrue(g.activate_module("1", "teleport"))
+        self.assertEqual(a.teleport_phase, "prep")
+        self.assertEqual(a.teleport_cd_ticks, round(30.0 / game.TICK_DT))
+        self.assertFalse(g.set_teleport_target("1", 2000.0, 0.0))  # beyond radius
+        self.assertTrue(g.set_teleport_target("1", 500.0, 0.0))
+        for _ in range(round(5.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.teleport_phase, "cooldown")
+        self.assertAlmostEqual(a.x, 500.0, places=1)
+        self.assertIsNotNone(a.parked_at)
+
+    def test_teleport_fails_without_target(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["teleport"], []])
+        a = g.ships["1"]
+        g.activate_module("1", "teleport")
+        for _ in range(round(5.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.teleport_phase, "cooldown")
+        self.assertAlmostEqual(a.x, 0.0, places=1)
+
+    def test_fortify_boosts_missile_damage(self):
+        g = self.make_module_game(["rocket_launcher", "battery"], [(0.0, 0.0), (200.0, 0.0)],
+                                  [["fortify"], []])
+        a = g.ships["1"]
+        g.activate_module("1", "fortify")
+        g.update()
+        ms = next(m for m in g.missiles if m.weapon == "rocket_launcher")
+        self.assertAlmostEqual(ms.damage, 9850.0 * 1.6, places=1)
+
+    def test_combat_module_snapshot(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["emp"], []])
+        g.activate_module("1", "emp")
+        snap = g.snapshot()
+        ship1 = next(s for s in snap["ships"] if s["id"] == "1")
+        self.assertEqual(ship1["combat_modules"], ["emp"])
+        self.assertGreater(ship1["emp_cd"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()

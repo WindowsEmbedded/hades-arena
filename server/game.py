@@ -182,6 +182,15 @@ CERBERUS_GROUPS: Dict[str, Dict[str, List[Dict[str, Tuple[int, int]]]]] = {
 CERBERUS_LEVELS = ("off", "very_low", "low", "mid", "high")
 CERBERUS_LEVEL_LABELS = {"off": "关", "very_low": "很低", "low": "低", "mid": "中", "high": "高"}
 
+# Combat modules: Blue Star wiki lv15 values (ranges/durations /10, CD seconds)
+COMBAT_MODULES: Dict[str, Dict[str, Any]] = {
+    "emp":      {"label": "电磁脉冲", "range": 120.0, "duration": 12.5, "recharge": 60.0},
+    "solitude": {"label": "单枪匹马", "dps_boost_pct": 103.0},
+    "fortify":  {"label": "固若金汤", "duration": 12.0, "recharge": 60.0, "dps_boost_pct": 60.0},
+    "teleport": {"label": "瞬间传送", "prep": 5.0, "recharge": 30.0, "range": 1400.0},
+}
+COMBAT_MODULE_KEYS = tuple(COMBAT_MODULES.keys())
+
 SHIELDS: Dict[str, Dict[str, Any]] = {
     "alpha": {
         "label": "阿尔法护盾",
@@ -396,6 +405,15 @@ class Ship:
     cerberus_awake: bool = False  # chases only while a player is in its home sector
     cerberus_pause_ticks: int = 0  # random wait between chases after arriving
     shield_range: Optional[float] = None  # per-ship shield radius override
+    combat_modules: List[str] = field(default_factory=list)  # up to 4, no duplicates
+    emp_ticks: int = 0          # disabled by EMP: cannot move or fire
+    emp_cd_ticks: int = 0
+    fortify_ticks: int = 0      # active remaining
+    fortify_cd_ticks: int = 0
+    teleport_phase: str = "ready"  # ready | prep | cooldown
+    teleport_ticks: int = 0
+    teleport_cd_ticks: int = 0
+    teleport_target: Optional[Tuple[float, float]] = None
 
 
 @dataclass
@@ -414,6 +432,7 @@ class Missile:
     max_hp: float = 1.0
     suppression_damage: float = 0.0
     suppression_blast: float = 0.0
+    emp_ticks: int = 0
 
 
 class Game:
@@ -464,6 +483,8 @@ class Game:
                         color=color, x=x, y=y)
             ship.shield = getattr(p, "shield", "none")
             ship.team = getattr(p, "team", p.id)
+            ship.combat_modules = [m for m in getattr(p, "combat_modules", [])
+                                   if m in COMBAT_MODULES][:4]
             ship.shield_phase = "ready"
             ship.shield_ticks = 0
             if ship.shield == "regen":
@@ -763,6 +784,7 @@ class Game:
                 self._combat(ship, dt)
         self._update_missiles(dt)
         self._update_shields(dt)
+        self._update_combat_modules(dt)
         self._resolve_deaths()
         self._apply_circle()
         self._resolve_deaths()
@@ -805,7 +827,64 @@ class Game:
                 sup.chain_linked_to = best.id
                 best.chain_links += 1
 
+    def _solitude_active(self, ship: Ship) -> bool:
+        """Solitude: exactly one enemy battleship (players only) in the same sector."""
+        if "solitude" not in ship.combat_modules:
+            return False
+        sec = self._sector_of(ship.x, ship.y)
+        if sec is None:
+            return False
+        foes = [s for s in self.ships.values()
+                if s.alive and s.player_id != 0 and s.team != ship.team
+                and self._sector_of(s.x, s.y) == sec]
+        return len(foes) == 1
+
+    def _update_combat_modules(self, dt: float) -> None:
+        for ship in self.ships.values():
+            if not ship.alive:
+                continue
+            if ship.emp_ticks > 0:
+                ship.emp_ticks -= 1
+            if ship.emp_cd_ticks > 0:
+                ship.emp_cd_ticks -= 1
+            if ship.fortify_ticks > 0:
+                ship.fortify_ticks -= 1
+            if ship.fortify_cd_ticks > 0:
+                ship.fortify_cd_ticks -= 1
+            if ship.teleport_cd_ticks > 0:
+                ship.teleport_cd_ticks -= 1
+            if ship.teleport_phase == "prep":
+                ship.teleport_ticks -= 1
+                if ship.teleport_ticks <= 0:
+                    self._do_teleport(ship)
+            self._recompute_damage_mult(ship)
+
+    def _recompute_damage_mult(self, ship: Ship) -> None:
+        mult = 1.0
+        if self._solitude_active(ship):
+            mult *= 1.0 + COMBAT_MODULES["solitude"]["dps_boost_pct"] / 100.0
+        if ship.fortify_ticks > 0:
+            mult *= 1.0 + COMBAT_MODULES["fortify"]["dps_boost_pct"] / 100.0
+        ship.damage_mult = mult
+
+    def _do_teleport(self, ship: Ship) -> None:
+        ship.teleport_phase = "cooldown"
+        target = ship.teleport_target
+        ship.teleport_target = None
+        if target is None:
+            return  # no target picked: teleport fails, cooldown keeps counting
+        tx, ty = target
+        self.events.append({"kind": "teleport", "from": ship.id, "x": tx, "y": ty})
+        ship.x, ship.y = tx, ty
+        ship.waypoints = []
+        ship.speed = 0.0
+        self._park_ship(ship, tx, ty)
+        ship.heading = math.pi / 4.0  # rest orientation
+
     def _move(self, ship: Ship, dt: float) -> None:
+        if ship.emp_ticks > 0 or ship.fortify_ticks > 0:
+            ship.speed = 0.0
+            return  # disabled by EMP or immobilized by Fortify
         if ship.waypoints:
             tx, ty = ship.waypoints[0]
             dx, dy = tx - ship.x, ty - ship.y
@@ -885,6 +964,8 @@ class Game:
     def _combat(self, ship: Ship, dt: float) -> None:
         if ship.cerberus_type and not ship.cerberus_awake:
             return  # dormant until a player arrives in its home sector
+        if ship.emp_ticks > 0:
+            return  # disabled by EMP: cannot fire
         w = WEAPONS[ship.weapon]
         if ship.weapon == "bomber_launcher":
             self._combat_bomber(ship, w)
@@ -909,6 +990,14 @@ class Game:
                 ship.laser_ramp = 0.0
             elif ship.weapon in ("battery", "chain_ray"):
                 ship.switch_ticks = max(ship.switch_ticks, w["switch_ticks"])
+
+        # Fortify taunt: single-target cerberus prefer the fortified enemy in range
+        if ship.cerberus_type and w["max_targets"] == 1 and "missile" not in w:
+            fortified = [f for f in self._enemies_in_range(ship, w, eff_range)
+                         if f.fortify_ticks > 0]
+            if fortified:
+                ship.target_id = fortified[0].id
+                ship.switch_ticks = 0
 
         # acquire new target
         if ship.target_id is None and ship.switch_ticks <= 0:
@@ -1205,7 +1294,8 @@ class Game:
             x=ship.x, y=ship.y,
             dest_x=tgt.x, dest_y=tgt.y,
             weapon=ship.weapon,
-            speed=ms["speed"], damage=ms["damage"], blast=ms["blast"], hp=ms["hp"],
+            speed=ms["speed"], damage=ms["damage"] * ship.damage_mult,
+            blast=ms["blast"], hp=ms["hp"],
             max_hp=ms["hp"],
             suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
             suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
@@ -1216,6 +1306,10 @@ class Game:
     def _update_missiles(self, dt: float) -> None:
         remaining: List[Missile] = []
         for ms in self.missiles:
+            if ms.emp_ticks > 0:
+                ms.emp_ticks -= 1
+                remaining.append(ms)
+                continue
             dx, dy = ms.dest_x - ms.x, ms.dest_y - ms.y
             d = math.hypot(dx, dy)
             step = ms.speed * dt
@@ -1317,6 +1411,53 @@ class Game:
                 ship.shield_ticks -= 1
                 if ship.shield_ticks <= 0:
                     ship.shield_phase = "cooling"
+
+    def activate_module(self, ship_id: str, module: str) -> bool:
+        """Activate an equipped combat module; cooldown starts at activation."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or module not in ship.combat_modules:
+            return False
+        cfg = COMBAT_MODULES[module]
+        if module == "emp":
+            if ship.emp_cd_ticks > 0:
+                return False
+            ship.emp_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            r = cfg["range"]
+            ticks = round(cfg["duration"] / TICK_DT)
+            for f in self.ships.values():
+                if f.alive and f.team != ship.team and _dist(ship.x, ship.y, f.x, f.y) <= r:
+                    f.emp_ticks = ticks
+            for ms in self.missiles:
+                if self._missile_team(ms) != ship.team and _dist(ship.x, ship.y, ms.x, ms.y) <= r:
+                    ms.emp_ticks = ticks
+            self.events.append({"kind": "emp", "from": ship.id,
+                                "x": ship.x, "y": ship.y, "range": r})
+            return True
+        if module == "fortify":
+            if ship.fortify_cd_ticks > 0:
+                return False
+            ship.fortify_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.fortify_ticks = round(cfg["duration"] / TICK_DT)
+            self._recompute_damage_mult(ship)
+            return True
+        if module == "teleport":
+            if ship.teleport_phase != "ready":
+                return False
+            ship.teleport_phase = "prep"
+            ship.teleport_ticks = round(cfg["prep"] / TICK_DT)
+            ship.teleport_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.teleport_target = None
+            return True
+        return False
+
+    def set_teleport_target(self, ship_id: str, x: float, y: float) -> bool:
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.teleport_phase != "prep":
+            return False
+        if _dist(ship.x, ship.y, x, y) > COMBAT_MODULES["teleport"]["range"]:
+            return False
+        ship.teleport_target = (x, y)
+        return True
 
     def activate_shield(self, ship_id: str) -> bool:
         """Player-activated shield; cooldown starts counting from activation."""
@@ -1472,6 +1613,15 @@ class Game:
                 "shield_regen_ticks": round(s.shield_regen_ticks * TICK_DT, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
+                "combat_modules": s.combat_modules,
+                "emp_ticks": s.emp_ticks,
+                "emp_cd": round(s.emp_cd_ticks * TICK_DT, 1),
+                "fortify_ticks": round(s.fortify_ticks * TICK_DT, 1),
+                "fortify_cd": round(s.fortify_cd_ticks * TICK_DT, 1),
+                "teleport_phase": s.teleport_phase,
+                "teleport_ticks": round(s.teleport_ticks * TICK_DT, 1),
+                "teleport_cd": round(s.teleport_cd_ticks * TICK_DT, 1),
+                "teleport_target": list(s.teleport_target) if s.teleport_target else None,
                 "chain_mode": s.chain_mode,
                 "chain_links": s.chain_links,
                 "chain_linked_to": s.chain_linked_to,
@@ -1494,7 +1644,8 @@ class Game:
                  "x": round(ms.x, 1), "y": round(ms.y, 1),
                  "dest_x": round(ms.dest_x, 1), "dest_y": round(ms.dest_y, 1),
                  "weapon": ms.weapon,
-                 "hp": round(ms.hp, 1), "max_hp": ms.max_hp}
+                 "hp": round(ms.hp, 1), "max_hp": ms.max_hp,
+                 "emp_ticks": ms.emp_ticks}
                 for ms in self.missiles
             ],
             "circle": {

@@ -202,7 +202,26 @@ export const MODULE_ICONS: Record<string, string> = {
   bomber_launcher: 'img/Mod_BomberRocket_Icon.png',
   phoenix_dual_laser: 'img/Mod_DualLaser_Icon.png',
   storm_darts: 'img/Mod_DartLauncher_Icon.png',
+  emp: 'img/Mod_EMP_Icon.png',
+  solitude: 'img/Mod_Unity_Icon.png',
+  fortify: 'img/Mod_Fortify_Icon.png',
+  teleport: 'img/Mod_Teleport_Icon.png',
 };
+
+export const COMBAT_MODULES: Record<string, {
+  label: string;
+  range?: number;
+  duration?: number;
+  recharge?: number;
+  prep?: number;
+  dpsPct?: number;
+}> = {
+  emp: { label: '电磁脉冲', range: 120, duration: 12.5, recharge: 60 },
+  solitude: { label: '单枪匹马', dpsPct: 103 },
+  fortify: { label: '固若金汤', duration: 12, recharge: 60, dpsPct: 60 },
+  teleport: { label: '瞬间传送', prep: 5, recharge: 30, range: 1400 },
+};
+export const COMBAT_MODULE_KEYS = Object.keys(COMBAT_MODULES);
 
 export const MATCH_SECONDS = 220;
 export const HEX_EDGE = 180;  // sector diameter 360 AU = 3 × weapon range 120

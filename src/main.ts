@@ -47,6 +47,7 @@ const lobby = new Lobby(document, {
   onStart: (count, cerberusLevel) => conn?.send({ type: 'start', player_count: count, cerberus_level: cerberusLevel }),
   onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
   onShieldChange: (shield) => conn?.send({ type: 'set_shield', shield }),
+  onModuleChange: (slot, module) => conn?.send({ type: 'set_module', slot, module }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 

@@ -23,7 +23,8 @@ class Player:
         self.ws = ws
         self.host = False
         self.ship_id: Optional[str] = None
-        self.shield = "none" 
+        self.shield = "none"
+        self.combat_modules: list = ["", "", "", ""]  # 4 combat module slots
 
 
 class Room:
@@ -48,6 +49,10 @@ def _normalize_weapon(weapon: Any) -> str:
 
 def _normalize_shield(shield: Any) -> str:
     return shield if shield in game.SHIELDS else "none"
+
+
+def _normalize_module(module: Any) -> str:
+    return module if module in game.COMBAT_MODULE_KEYS else ""
 
 
 async def _send(ws, obj: Dict[str, Any]) -> None:
@@ -79,6 +84,7 @@ def lobby_payload() -> Dict[str, Any]:
                 "name": p.name,
                 "weapon": p.weapon,
                 "shield": p.shield,
+                "combat_modules": p.combat_modules,
                 "host": p.host,
             }
             for p in room.players.values()
@@ -136,6 +142,15 @@ async def game_loop() -> None:
                     g.activate_shield(player.ship_id)
                 elif msg.get("type") == "toggle_chain_mode" and player.ship_id:
                     g.toggle_chain_mode(player.ship_id)
+                elif msg.get("type") == "activate_module" and player.ship_id:
+                    g.activate_module(player.ship_id, str(msg.get("module", "")))
+                elif msg.get("type") == "set_teleport_target" and player.ship_id:
+                    try:
+                        g.set_teleport_target(player.ship_id,
+                                             float(msg.get("x", 0.0)),
+                                             float(msg.get("y", 0.0)))
+                    except (TypeError, ValueError):
+                        pass
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -226,7 +241,23 @@ async def handler(ws) -> None:
                 if player is not None and room.status != "playing":
                     player.shield = _normalize_shield(msg.get("shield"))
                     await broadcast_lobby()
-            elif mtype == "cmd" or mtype == "pending" or mtype == "activate_shield" or mtype == "toggle_chain_mode":
+            elif mtype == "set_module":
+                player = room.players.get(ws)
+                if player is not None and room.status != "playing":
+                    try:
+                        slot = int(msg.get("slot", -1))
+                    except (TypeError, ValueError):
+                        slot = -1
+                    if 0 <= slot < 4:
+                        module = _normalize_module(msg.get("module"))
+                        modules = list(player.combat_modules)
+                        if module:
+                            modules = [m if m != module else "" for m in modules]
+                        modules[slot] = module
+                        player.combat_modules = modules
+                        await broadcast_lobby()
+            elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
+                           "activate_module", "set_teleport_target"):
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))
