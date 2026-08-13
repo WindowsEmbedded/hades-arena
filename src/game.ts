@@ -1509,6 +1509,33 @@ export class GameScreen {
           ctx.beginPath();
           ctx.arc(x, y, r, 0, Math.PI * 2);
           ctx.stroke();
+        } else if (rs.shieldType === 'motion') {
+          // motion shield: deep-blue arcs hugging the hull sides + forward arrows
+          ctx.save();
+          ctx.translate(x, y);
+          ctx.rotate(Math.PI / 2 - rs.heading + SPRITE_TILT_RAD);
+          ctx.strokeStyle = 'rgba(20,70,180,0.95)';
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.shadowColor = 'rgba(30,90,210,0.8)';
+          ctx.shadowBlur = 6;
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 16, 30, 0, -Math.PI / 2, Math.PI / 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.ellipse(0, 0, 16, 30, 0, Math.PI / 2, Math.PI * 1.5);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = 'rgba(128,224,255,0.95)';
+          for (const off of [-8, 8]) {
+            ctx.beginPath();
+            ctx.moveTo(off - 4, -12);
+            ctx.lineTo(off + 4, -12);
+            ctx.lineTo(off, -20);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.restore();
         } else if (this.shieldSprite) {
           const sd = 76;
           ctx.save();
@@ -1546,18 +1573,6 @@ export class GameScreen {
               ctx.stroke();
             }
             ctx.lineCap = 'butt';
-          }
-          // motion shield: two arrows on the hull pointing forward
-          if (rs.shieldType === 'motion') {
-            ctx.fillStyle = 'rgba(128,224,255,0.95)';
-            for (const off of [-8, 8]) {
-              ctx.beginPath();
-              ctx.moveTo(off - 4, -12);
-              ctx.lineTo(off + 4, -12);
-              ctx.lineTo(off, -20);
-              ctx.closePath();
-              ctx.fill();
-            }
           }
         }
       }
