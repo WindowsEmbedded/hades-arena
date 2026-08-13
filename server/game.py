@@ -507,6 +507,10 @@ class Game:
         rng = self._rng or random
         if exact:
             x, y = cx, cy
+        elif ctype == "storm":
+            # storms spawn directly on their 140 AU orbit ring
+            ang = rng.uniform(0.0, 2.0 * math.pi)
+            x, y = cx + math.cos(ang) * 140.0, cy + math.sin(ang) * 140.0
         else:
             ang = rng.uniform(0.0, 2.0 * math.pi)
             rad = rng.uniform(0.0, HEX_EDGE * math.sqrt(3.0) / 2.0)  # inside the hex

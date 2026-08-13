@@ -253,6 +253,7 @@ export class GameScreen {
   private beams: Beam[] = [];
 
   private transform = { scale: 1, ox: 0, oy: 0 };
+  private altHeld = false;
   private fitScale = 1;
   private camTargetScale = 1;
   private camAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
@@ -532,6 +533,13 @@ export class GameScreen {
       const rect = this.canvas.getBoundingClientRect();
       this.applyZoom(factor, e.clientX - rect.left, e.clientY - rect.top);
     }, { passive: false });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Alt') this.altHeld = true;
+    });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt') this.altHeld = false;
+    });
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -1206,31 +1214,41 @@ export class GameScreen {
   }
 
   private drawBomberArea(): void {
-    const insp = this.inspected;
-    if (!insp || insp.kind !== 'ship') return;
-    const rs = this.ships.get(insp.id);
-    if (!rs || !rs.alive || rs.cerberusType !== 'bomber' || !rs.cerberusSector) return;
-    const [hq, hr] = rs.cerberusSector;
-    const area = new Set<string>([`${hq},${hr}`]);
-    const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
-    for (const [dq, dr] of dirs) area.add(`${hq + dq},${hr + dr}`);
     const ctx = this.ctx;
-    for (const key of area) {
-      const [q, r] = key.split(',').map(Number);
-      const sec = this.map.sectors.find((s) => s.q === q && s.r === r);
-      if (!sec) continue;
-      ctx.beginPath();
-      for (let i = 0; i < 6; i++) {
-        const a = (Math.PI / 180) * (i * 60);
-        const x = this.toScreenX(sec.x + this.map.edge * Math.cos(a));
-        const y = this.toScreenY(sec.y + this.map.edge * Math.sin(a));
-        if (i === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
+    const bombers: RenderShip[] = [];
+    if (this.altHeld) {
+      for (const rs of this.ships.values()) {
+        if (rs.alive && rs.cerberusType === 'bomber' && rs.cerberusSector) bombers.push(rs);
       }
-      ctx.closePath();
-      ctx.strokeStyle = 'rgba(229,72,77,0.9)';
-      ctx.lineWidth = 2;
-      ctx.stroke();
+    } else {
+      const insp = this.inspected;
+      if (insp && insp.kind === 'ship') {
+        const rs = this.ships.get(insp.id);
+        if (rs && rs.alive && rs.cerberusType === 'bomber' && rs.cerberusSector) bombers.push(rs);
+      }
+    }
+    for (const rs of bombers) {
+      const [hq, hr] = rs.cerberusSector as [number, number];
+      const area = new Set<string>([`${hq},${hr}`]);
+      const dirs: Array<[number, number]> = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]];
+      for (const [dq, dr] of dirs) area.add(`${hq + dq},${hr + dr}`);
+      for (const key of area) {
+        const [q, r] = key.split(',').map(Number);
+        const sec = this.map.sectors.find((s) => s.q === q && s.r === r);
+        if (!sec) continue;
+        ctx.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = (Math.PI / 180) * (i * 60);
+          const x = this.toScreenX(sec.x + this.map.edge * Math.cos(a));
+          const y = this.toScreenY(sec.y + this.map.edge * Math.sin(a));
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        }
+        ctx.closePath();
+        ctx.strokeStyle = 'rgba(229,72,77,0.9)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
     }
   }
 
@@ -1373,8 +1391,11 @@ export class GameScreen {
 
   private drawRanges(): void {
     const ctx = this.ctx;
+    const showAll = this.altHeld;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
+      const sel = this.inspected?.kind === 'ship' && this.inspected.id === rs.id;
+      if (!showAll && !sel) continue;
       const w = WEAPONS[rs.weapon as WeaponKey];
       const own = rs.id === this.myShipId;
       const sx = this.toScreenX(rs.cx);
@@ -1961,6 +1982,8 @@ export class GameScreen {
       ctx.stroke();
       ctx.setLineDash([]);
       const wdef = WEAPONS[ms.weapon as WeaponKey];
+      const selMs = this.inspected?.kind === 'missile' && this.inspected.id === ms.id;
+      if (!this.altHeld && !selMs) continue;
       // blast range around the missile destination
       if (wdef.blast) {
         const br = wdef.blast * this.transform.scale;

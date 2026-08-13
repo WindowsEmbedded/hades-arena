@@ -1822,6 +1822,12 @@ class CerberusTest(unittest.TestCase):
         far = max(belts, key=lambda bl: game._dist(p.x, p.y, bl["x"], bl["y"]))
         self.assertEqual(b.waypoints[0], g._clamp_to_home(b, (far["x"], far["y"])))
 
+    def test_storm_spawns_on_orbit_ring(self):
+        g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
+        g._add_cerberus("storm", 0.0, 0.0, 0, 0)
+        st = g.ships["c1"]
+        self.assertAlmostEqual(math.hypot(st.x, st.y), 140.0, places=1)
+
     def test_storm_orbits_circle(self):
         g = make_game(["battery", "battery"], positions=[(100.0, 0.0), (300.0, 200.0)])
         g._add_cerberus("storm", 140.0, 0.0, 0, 0, exact=True)
