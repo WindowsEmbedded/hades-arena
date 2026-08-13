@@ -747,6 +747,47 @@ class OmegaShieldTest(unittest.TestCase):
         self.assertTrue(g.activate_shield("1"))
 
 
+class MotionShieldTest(unittest.TestCase):
+    def make_motion_game(self):
+        return make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],
+                         shields=["motion", "none"])
+
+    def test_motion_shield_is_passive(self):
+        g = self.make_motion_game()
+        a = g.ships["1"]
+        self.assertFalse(g.activate_shield("1"))
+        self.assertEqual(a.shield_phase, "ready")
+
+    def test_motion_shield_absorbs_while_moving(self):
+        g = self.make_motion_game()
+        a = g.ships["1"]
+        a.waypoints = [(300.0, 0.0)]
+        g.update()
+        self.assertGreater(a.speed, 0.5)
+        self.assertEqual(a.shield_phase, "active")
+        g._apply_damage(a, 1000.0)
+        self.assertAlmostEqual(a.hp, 10000.0 - 850.0, places=1)  # 15% absorbed
+
+    def test_motion_shield_inactive_when_stopped(self):
+        g = self.make_motion_game()
+        a = g.ships["1"]
+        self.assertLessEqual(a.speed, 0.5)
+        g._apply_damage(a, 1000.0)
+        self.assertAlmostEqual(a.hp, 10000.0 - 1000.0, places=1)  # no absorption
+
+    def test_motion_shield_phase_follows_movement(self):
+        g = self.make_motion_game()
+        a = g.ships["1"]
+        a.waypoints = [(300.0, 0.0)]
+        g.update()
+        self.assertEqual(a.shield_phase, "active")
+        a.waypoints = []
+        for _ in range(300):  # let it brake to a stop
+            g.update()
+        self.assertLess(a.speed, 0.5)
+        self.assertEqual(a.shield_phase, "ready")
+
+
 class MissileTest(unittest.TestCase):
     def test_dart_hits_and_kills_target(self):
         # rocket-launcher target does not intercept missiles

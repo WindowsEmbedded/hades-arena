@@ -103,12 +103,13 @@ export const COLORS = [
   '#a855f7', '#14b8a6', '#f97316', '#ec4899',
 ];
 
-export const SHIELDS: Record<string, { label: string; range?: number; strength?: number }> = {
+export const SHIELDS: Record<string, { label: string; range?: number; strength?: number; motionPct?: number }> = {
   none: { label: '无护盾' },
   alpha: { label: '阿尔法护盾' },
   impulse: { label: '脉冲护盾', range: 80, strength: 6390 },
   regen: { label: '再生护盾', strength: 11000 },
   omega: { label: '奥米加护盾', strength: 11000 },
+  motion: { label: '运动护盾', motionPct: 15 },
 };
 
 export const MODULE_ICONS: Record<string, string> = {
@@ -124,6 +125,7 @@ export const MODULE_ICONS: Record<string, string> = {
   impulse: 'img/Mod_ImpulseShield_Icon.png',
   regen: 'img/Mod_PassiveShield_Icon.png',
   omega: 'img/Mod_ShieldsStrong_Icon.png',
+  motion: 'img/Mod_MotionShields_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;

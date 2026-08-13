@@ -851,7 +851,7 @@ export class GameScreen {
       st.className = 'st';
       wrap.appendChild(st);
       if (ship.shieldType !== 'none' && key === ship.shieldType) {
-        if (own && ship.shieldType !== 'regen') {
+        if (own && ship.shieldType !== 'regen' && ship.shieldType !== 'motion') {
           sq.classList.add('clickable');
           sq.addEventListener('click', () => this.send({ type: 'activate_shield' }));
         }
@@ -916,6 +916,14 @@ export class GameScreen {
         dim = 0.4;
       } else {
         shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
+    } else if (ship.shieldType === 'motion') {
+      const pct = SHIELDS.motion.motionPct || 15;
+      if (ship.shieldPhase === 'active') {
+        shieldRatio = 1;
+        shieldStatus = `移动中 · 吸收 ${pct}%`;
+      } else {
+        shieldStatus = '静止失效';
       }
     }
     return { ratio: shieldRatio, text: shieldStatus, dim };
@@ -1254,6 +1262,9 @@ export class GameScreen {
             : ship.shieldPhase === 'cooling'
               ? `冷却 ${ship.shieldTimer.toFixed(1)}s`
               : '可用';
+        } else if (ship.shieldType === 'motion') {
+          const pct = SHIELDS.motion.motionPct || 15;
+          txt = ship.shieldPhase === 'active' ? `移动中 · 吸收 ${pct}%` : '静止失效';
         } else {
           const strength = SHIELDS[ship.shieldType]?.strength || 0;
           txt = ship.shieldPhase === 'impulse' || ship.shieldPhase === 'active'
@@ -1535,6 +1546,18 @@ export class GameScreen {
               ctx.stroke();
             }
             ctx.lineCap = 'butt';
+          }
+          // motion shield: two arrows on the hull pointing forward
+          if (rs.shieldType === 'motion') {
+            ctx.fillStyle = 'rgba(128,224,255,0.95)';
+            for (const off of [-8, 8]) {
+              ctx.beginPath();
+              ctx.moveTo(off - 4, -12);
+              ctx.lineTo(off + 4, -12);
+              ctx.lineTo(off, -20);
+              ctx.closePath();
+              ctx.fill();
+            }
           }
         }
       }

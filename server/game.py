@@ -114,6 +114,10 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
         "recharge": 60.0,   # ActivationDelayBLS 60 (CD counts from activation)
         "strength": 11000.0,  # ShieldStrengthPvP lv15
     },
+    "motion": {
+        "label": "运动护盾",
+        "motion_pct": 0.15,  # MotionShieldPct max level (lv10) = 15%
+    },
 }
 
 PLAYER_COLORS = [
@@ -611,7 +615,11 @@ class Game:
         ship.parked_slot = None
 
     def _apply_damage(self, target: Ship, dmg: float) -> None:
-        if target.shield_phase in ("impulse", "active") and target.shield in SHIELDS:
+        if target.shield == "motion":
+            # motion shield: absorbs a fixed % of damage only while moving
+            if target.speed > 0.5:
+                dmg *= (1.0 - SHIELDS["motion"]["motion_pct"])
+        elif target.shield_phase in ("impulse", "active") and target.shield in SHIELDS:
             if target.shield == "alpha":
                 return  # code-level invincibility while active
             if target.shield == "regen":
@@ -760,6 +768,10 @@ class Game:
                     ship.shield_hp = min(cfg["strength"],
                                          ship.shield_hp + cfg["strength"] / cfg["time_to_full"] * dt)
                 continue
+            if ship.shield == "motion":
+                # passive shield: effective only while the ship is actively moving
+                ship.shield_phase = "active" if ship.speed > 0.5 else "ready"
+                continue
             if ship.shield_phase == "ready":
                 continue
             ship.shield_cd_ticks -= 1
@@ -812,8 +824,8 @@ class Game:
         ship = self.ships.get(ship_id)
         if ship is None or not ship.alive or ship.shield not in SHIELDS:
             return False
-        if ship.shield == "regen":
-            return False  # passive shield: always active, no activation
+        if ship.shield in ("regen", "motion"):
+            return False  # passive shields: always active, no activation
         if ship.shield_phase != "ready":
             return False
         cfg = SHIELDS[ship.shield]
