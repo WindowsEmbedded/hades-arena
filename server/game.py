@@ -121,6 +121,13 @@ SHIELDS: Dict[str, Dict[str, Any]] = {
         "recharge": 60.0,   # ActivationDelayBLS 60 (CD counts from activation)
         "strength": 11000.0,  # ShieldStrengthPvP lv15
     },
+    "blast": {
+        "label": "防爆护盾",
+        "duration": 45.0,   # EffectDurationx10BS 450 / 10
+        "recharge": 60.0,   # ActivationDelayBLS 60 (CD counts from activation)
+        "strength": 20000.0,  # ShieldStrengthPvP lv15
+        "range": 180.0,     # EffectRadius 1800 / 10
+    },
     "motion": {
         "label": "运动护盾",
         "motion_pct": 0.85,  # MotionShieldPct raw 15 = 15% damage taken => absorbs 85% at max level
@@ -588,7 +595,8 @@ class Game:
                 # fires every 12s cycle from match start, regardless of targets;
                 # damages every enemy ship in range (missiles excluded)
                 foes = self._enemies_in_range(ship, w)
-                dmg = w["dps"] * w["interval"] * ship.damage_mult
+                dmg = self._reduce_aoe(ship.x, ship.y, ship.team,
+                                       w["dps"] * w["interval"] * ship.damage_mult)
                 self.events.append({"kind": "pulse", "from": ship.id,
                                     "x": ship.x, "y": ship.y, "range": w["range"]})
                 for f in foes:
@@ -687,7 +695,8 @@ class Game:
             # motion shield: absorbs a fixed % of damage only while moving
             if target.speed > 0.5:
                 dmg *= (1.0 - SHIELDS["motion"]["motion_pct"])
-        elif target.shield_phase in ("impulse", "active") and target.shield in SHIELDS:
+        elif (target.shield_phase in ("impulse", "active") and target.shield in SHIELDS
+              and target.shield != "blast"):  # blast shield only reduces AoE, never direct damage
             if target.shield == "alpha":
                 return  # code-level invincibility while active
             if target.shield == "regen":
@@ -724,6 +733,34 @@ class Game:
     def _missile_team(self, ms: Missile) -> Optional[int]:
         ship = self.ships.get(ms.from_id)
         return ship.team if ship else None
+
+    def _reduce_aoe(self, x: float, y: float, source_team: Optional[int],
+                    amount: float) -> float:
+        """Blast shields covering the AoE origin reduce the damage amount.
+
+        Active blast shields of enemy teams within range absorb up to their
+        remaining strength, weakest shield first; the leftover damage is then
+        applied to every object in the AoE as usual. Direct weapon damage is
+        never routed through here.
+        """
+        cfg = SHIELDS["blast"]
+        shields = [
+            s for s in self.ships.values()
+            if s.alive and s.shield == "blast" and s.shield_phase == "active"
+            and s.team != source_team
+            and _dist(s.x, s.y, x, y) <= cfg["range"]
+        ]
+        shields.sort(key=lambda s: s.shield_hp)
+        for s in shields:
+            if amount <= 0:
+                break
+            absorbed = min(s.shield_hp, amount)
+            s.shield_hp -= absorbed
+            amount -= absorbed
+            if s.shield_hp <= 0:
+                s.shield_phase = "cooling"
+                s.shield_ticks = 0
+        return amount
 
     def _multi_targets(self, ship: Ship, w: Dict[str, Any]) -> List[Tuple[str, Any]]:
         """Enemy ships and hostile missiles in range, nearest first."""
@@ -817,19 +854,21 @@ class Game:
     def _explode_missile(self, ms: Missile) -> None:
         self.events.append({"kind": "missile_hit", "x": ms.dest_x, "y": ms.dest_y,
                             "weapon": ms.weapon, "from": ms.from_id})
+        dmg = self._reduce_aoe(ms.dest_x, ms.dest_y, self._missile_team(ms), ms.damage)
         for ship in self.ships.values():
             if (ship.alive and ship.id != ms.from_id
                     and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast):
-                self._apply_damage(ship, ms.damage)
+                self._apply_damage(ship, dmg)
 
     def _destroy_missile(self, ms: Missile, shooter: Ship) -> None:
         self.events.append({"kind": "missile_destroyed", "x": ms.x, "y": ms.y,
                             "weapon": ms.weapon})
         if ms.suppression_damage > 0:
+            dmg = self._reduce_aoe(ms.x, ms.y, self._missile_team(ms), ms.suppression_damage)
             for ship in self.ships.values():
                 if (ship.alive and ship.id != ms.from_id
                         and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast):
-                    self._apply_damage(ship, ms.suppression_damage)
+                    self._apply_damage(ship, dmg)
 
     def _update_shields(self, dt: float) -> None:
         for ship in self.ships.values():
@@ -874,7 +913,8 @@ class Game:
                         if s.alive and s.team != ship.team
                         and _dist(ship.x, ship.y, s.x, s.y) <= cfg["impulse_range"]
                     ]
-                    dmg = cfg["impulse_dps"] * dt
+                    dmg = self._reduce_aoe(ship.x, ship.y, ship.team,
+                                           cfg["impulse_dps"] * dt)
                     for f in foes:
                         self._apply_damage(f, dmg)
                     # the impulse aura also damages hostile missiles in range

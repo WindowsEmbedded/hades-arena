@@ -126,6 +126,7 @@ export const SHIELDS: Record<string, { label: string; range?: number; strength?:
   regen: { label: '再生护盾', strength: 11000 },
   omega: { label: '奥米加护盾', strength: 11000 },
   motion: { label: '运动护盾', motionPct: 85 },
+  blast: { label: '防爆护盾', range: 180, strength: 20000 },
 };
 
 export const MODULE_ICONS: Record<string, string> = {
@@ -145,6 +146,7 @@ export const MODULE_ICONS: Record<string, string> = {
   chain_ray: 'img/Mod_ChainRay_Icon.png',
   chain_ray_linked: 'img/Mod_ChainRayLinked_Icon.png',
   chain_ray_unlinked: 'img/Mod_ChainRayUnlinked_Icon.png',
+  blast: 'img/Mod_BlastShield_Icon.png',
 };
 
 export const MATCH_SECONDS = 220;

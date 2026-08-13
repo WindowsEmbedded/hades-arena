@@ -301,6 +301,7 @@ export class GameScreen {
   private rocketBlue: HTMLCanvasElement | null = null;
   private rocketRed: HTMLCanvasElement | null = null;
   private shieldSprite: HTMLCanvasElement | null = null;
+  private blastRing: HTMLCanvasElement | null = null;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -391,6 +392,11 @@ export class GameScreen {
     shieldImg.src = 'img/ShipShield.png';
     shieldImg.onload = () => {
       this.shieldSprite = tintImage(shieldImg, '#80D8FB');
+    };
+    const blastImg = new Image();
+    blastImg.src = 'img/AreaShieldRing.png';
+    blastImg.onload = () => {
+      this.blastRing = tintImage(blastImg, '#f97316');
     };
   }
 
@@ -942,6 +948,17 @@ export class GameScreen {
       } else {
         shieldStatus = own ? '可用（点击激活）' : '可用';
       }
+    } else if (ship.shieldType === 'blast') {
+      const strength = SHIELDS.blast.strength || 20000;
+      if (ship.shieldPhase === 'active') {
+        shieldRatio = Math.max(0, Math.min(1, ship.shieldHp / strength));
+        shieldStatus = own ? `激活 ${ship.shieldTimer.toFixed(1)}s` : '激活';
+      } else if (ship.shieldPhase === 'cooling') {
+        shieldStatus = `冷却 ${ship.shieldTimer.toFixed(1)}s`;
+        dim = 0.4;
+      } else {
+        shieldStatus = own ? '可用（点击激活）' : '可用';
+      }
     } else if (ship.shieldType === 'motion') {
       const pct = SHIELDS.motion.motionPct || 15;
       if (ship.shieldPhase === 'active') {
@@ -1186,19 +1203,28 @@ export class GameScreen {
   private drawShieldAuras(): void {
     const ctx = this.ctx;
     for (const rs of this.ships.values()) {
-      if (!rs.alive || rs.shieldType !== 'impulse' || rs.shieldPhase !== 'impulse') continue;
-      const ir = (SHIELDS.impulse.range || 0) * this.transform.scale;
-      if (ir <= 0) continue;
+      if (!rs.alive) continue;
       const sx = this.toScreenX(rs.cx);
       const sy = this.toScreenY(rs.cy);
-      const own = rs.id === this.myShipId;
-      ctx.beginPath();
-      ctx.arc(sx, sy, ir, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,215,0,0.12)';
-      ctx.fill();
-      ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
-      ctx.lineWidth = own ? 1.5 : 1;
-      ctx.stroke();
+      if (rs.shieldType === 'impulse' && rs.shieldPhase === 'impulse') {
+        const ir = (SHIELDS.impulse.range || 0) * this.transform.scale;
+        if (ir <= 0) continue;
+        const own = rs.id === this.myShipId;
+        ctx.beginPath();
+        ctx.arc(sx, sy, ir, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,215,0,0.12)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(255,215,0,0.7)' : 'rgba(255,215,0,0.45)';
+        ctx.lineWidth = own ? 1.5 : 1;
+        ctx.stroke();
+      } else if (rs.shieldType === 'blast' && rs.shieldPhase === 'active' && this.blastRing) {
+        // blast shield: AreaShieldRing tinted orange, scaled to the 180 AU range
+        const r = (SHIELDS.blast.range || 180) * this.transform.scale;
+        ctx.save();
+        ctx.globalAlpha = 0.9;
+        ctx.drawImage(this.blastRing, sx - r, sy - r, r * 2, r * 2);
+        ctx.restore();
+      }
     }
   }
 
@@ -1617,7 +1643,7 @@ export class GameScreen {
             ctx.fill();
           }
           ctx.restore();
-        } else if (this.shieldSprite) {
+        } else if (this.shieldSprite && rs.shieldType !== 'blast') {
           const sd = 76;
           ctx.save();
           ctx.globalAlpha = 0.9;

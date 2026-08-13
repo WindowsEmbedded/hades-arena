@@ -1138,5 +1138,157 @@ class ChainRayTest(unittest.TestCase):
         self.assertEqual(by_id["2"]["chain_linked_to"], "1")
 
 
+class BlastShieldTest(unittest.TestCase):
+    def test_blast_shield_activation_duration_cd(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)],
+                      shields=["blast", "none"])
+        a = g.ships["1"]
+        self.assertTrue(g.activate_shield("1"))
+        self.assertEqual(a.shield_phase, "active")
+        self.assertEqual(a.shield_hp, 20000.0)
+        for _ in range(900):  # 45s duration
+            g.update()
+        self.assertEqual(a.shield_phase, "cooling")
+        for _ in range(300):  # CD counted from activation: 60s total -> ready
+            g.update()
+        self.assertEqual(a.shield_phase, "ready")
+
+    def test_blast_shield_full_and_partial_absorption(self):
+        g = make_game(["rocket_launcher", "rocket_launcher", "battery"],
+                      positions=[(0.0, 0.0), (300.0, 0.0), (100.0, 0.0)],
+                      shields=["blast", "none", "none"])
+        a, _b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_shield("1")
+        ms = game.Missile(id=1, from_id="2", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                          hp=1000.0, max_hp=1000.0)
+        g._explode_missile(ms)
+        self.assertEqual(a.hp, 10000.0)
+        self.assertEqual(c.hp, 10000.0)
+        self.assertAlmostEqual(a.shield_hp, 20000.0 - 9850.0, places=1)
+
+        # partial absorption: low shield strength runs out, leftover hits targets
+        g2 = make_game(["rocket_launcher", "rocket_launcher", "battery"],
+                       positions=[(0.0, 0.0), (300.0, 0.0), (100.0, 0.0)],
+                       shields=["blast", "none", "none"])
+        a2, _b2, c2 = g2.ships["1"], g2.ships["2"], g2.ships["3"]
+        g2.activate_shield("1")
+        a2.shield_hp = 5000.0
+        ms2 = game.Missile(id=1, from_id="2", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                           weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                           hp=1000.0, max_hp=1000.0)
+        g2._explode_missile(ms2)
+        self.assertAlmostEqual(c2.hp, 10000.0 - 4850.0, places=1)
+        self.assertEqual(a2.shield_phase, "cooling")
+        self.assertEqual(a2.shield_hp, 0.0)
+
+    def test_blast_shield_origin_out_of_range(self):
+        g = make_game(["rocket_launcher", "rocket_launcher", "battery"],
+                      positions=[(0.0, 0.0), (300.0, 0.0), (200.0, 0.0)],
+                      shields=["blast", "none", "none"])
+        a, _b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_shield("1")
+        ms = game.Missile(id=1, from_id="2", x=200.0, y=0.0, dest_x=200.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                          hp=1000.0, max_hp=1000.0)
+        g._explode_missile(ms)
+        self.assertAlmostEqual(c.hp, 10000.0 - 9850.0, places=1)  # full damage
+        self.assertEqual(a.shield_hp, 20000.0)  # origin 200 AU away: no reduction
+
+    def test_blast_shield_reduces_suppression(self):
+        g = make_game(["rocket_launcher", "rocket_launcher", "battery"],
+                      positions=[(0.0, 0.0), (300.0, 0.0), (100.0, 0.0)],
+                      shields=["blast", "none", "none"])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_shield("1")
+        ms = game.Missile(id=1, from_id="2", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                          hp=1000.0, max_hp=1000.0,
+                          suppression_damage=2500.0, suppression_blast=80.0)
+        g._destroy_missile(ms, b)
+        self.assertEqual(c.hp, 10000.0)  # fully absorbed
+        self.assertAlmostEqual(a.shield_hp, 20000.0 - 2500.0, places=1)
+
+    def test_blast_shield_reduces_pulse(self):
+        g = make_game(["pulse", "battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
+                      shields=["none", "blast", "none"])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_shield("2")
+        a.fire_ticks = 0
+        g.update()
+        self.assertAlmostEqual(b.hp, 10000.0 - 704 * 0.5, places=1)  # c's direct shot not absorbed
+        self.assertEqual(c.hp, 10000.0)  # pulse fully absorbed by the blast shield
+        self.assertAlmostEqual(b.shield_hp, 20000.0 - 18000.0, places=1)
+
+    def test_blast_shield_reduces_impulse_aura(self):
+        g = make_game(["battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0)],
+                      shields=["impulse", "blast"])
+        a, b = g.ships["1"], g.ships["2"]
+        a.waypoints = [(200.0, 0.0)]
+        g.update()  # get moving; both ships exchange one battery shot (704*0.5)
+        self.assertTrue(g.activate_shield("1"))  # impulse shield while moving
+        self.assertTrue(g.activate_shield("2"))  # blast shield
+        g.update()  # aura tick: 2400 * 0.05 = 120, absorbed by the blast shield
+        self.assertAlmostEqual(b.hp, 10000.0 - 704 * 0.5, places=1)  # direct shot not absorbed
+        self.assertAlmostEqual(b.shield_hp, 20000.0 - 120.0, places=1)
+
+    def test_blast_shield_does_not_absorb_direct_damage(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (100.0, 0.0)],
+                      shields=["blast", "none"])
+        a = g.ships["1"]
+        g.activate_shield("1")
+        for _ in range(10):
+            g.update()
+        self.assertLess(a.hp, 10000.0)
+        self.assertEqual(a.shield_hp, 20000.0)
+
+    def test_blast_shield_multiple_shields_weakest_first(self):
+        g = make_game(["rocket_launcher", "battery", "battery", "battery"],
+                      positions=[(0.0, 0.0), (300.0, 0.0), (50.0, 0.0), (60.0, 0.0)],
+                      shields=["none", "none", "blast", "blast"])
+        _a, b, s1, s2 = g.ships["1"], g.ships["2"], g.ships["3"], g.ships["4"]
+        g.activate_shield("3")
+        g.activate_shield("4")
+        s1.shield_hp = 5000.0
+        s2.shield_hp = 20000.0
+        ms = game.Missile(id=1, from_id="2", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=20000.0, blast=150.0,
+                          hp=1000.0, max_hp=1000.0)
+        g._explode_missile(ms)
+        self.assertEqual(s1.shield_hp, 0.0)
+        self.assertEqual(s1.shield_phase, "cooling")
+        self.assertAlmostEqual(s2.shield_hp, 20000.0 - 15000.0, places=1)
+        self.assertEqual(s1.hp, 10000.0)
+        self.assertEqual(s2.hp, 10000.0)
+
+    def test_blast_shield_same_team_aoe_not_reduced(self):
+        g = make_game(["rocket_launcher", "battery", "battery"],
+                      positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
+                      shields=["none", "blast", "none"])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        b.team = 1  # same team as the missile owner
+        g.activate_shield("2")
+        ms = game.Missile(id=1, from_id="1", x=100.0, y=0.0, dest_x=100.0, dest_y=0.0,
+                          weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+                          hp=1000.0, max_hp=1000.0)
+        g._explode_missile(ms)
+        self.assertEqual(b.shield_hp, 20000.0)  # not reduced
+        self.assertAlmostEqual(b.hp, 10000.0 - 9850.0, places=1)
+        self.assertAlmostEqual(c.hp, 10000.0 - 9850.0, places=1)
+
+    def test_blast_shield_snapshot(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)],
+                      shields=["blast", "none"])
+        g.activate_shield("1")
+        snap = g.snapshot()
+        ship1 = next(s for s in snap["ships"] if s["id"] == "1")
+        self.assertEqual(ship1["shield"], "blast")
+        self.assertEqual(ship1["shield_phase"], "active")
+        self.assertEqual(ship1["shield_hp"], 20000.0)
+        self.assertAlmostEqual(ship1["shield_timer"], 45.0, places=1)
+
+
 if __name__ == "__main__":
     unittest.main()
