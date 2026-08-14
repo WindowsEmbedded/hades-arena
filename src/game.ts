@@ -1933,6 +1933,12 @@ export class GameScreen {
           const progress = Math.max(0, Math.min(1, total > 0 ? elapsed / total : 0));
           const rad = prepRange * scale;
           ctx.save();
+          // only the thick outermost ring of the indicator sweeps (image r ~0.9-1.0)
+          ctx.beginPath();
+          ctx.arc(x, y, rad, 0, Math.PI * 2);
+          ctx.arc(x, y, rad * 0.88, 0, Math.PI * 2, true);
+          ctx.clip();
+          // fill clockwise from the top as the prep progresses
           ctx.beginPath();
           ctx.moveTo(x, y);
           ctx.arc(x, y, rad, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
