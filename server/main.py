@@ -25,6 +25,7 @@ class Player:
         self.ship_id: Optional[str] = None
         self.shield = "none"
         self.combat_modules: list = ["", "", "", ""]  # 4 combat module slots
+        self.drone_modules: list = ["", ""]  # 2 drone module slots
 
 
 class Room:
@@ -53,6 +54,10 @@ def _normalize_shield(shield: Any) -> str:
 
 def _normalize_module(module: Any) -> str:
     return module if module in game.COMBAT_MODULE_KEYS else ""
+
+
+def _normalize_drone(module: Any) -> str:
+    return module if module in game.DRONE_MODULE_KEYS else ""
 
 
 async def _send(ws, obj: Dict[str, Any]) -> None:
@@ -85,6 +90,7 @@ def lobby_payload() -> Dict[str, Any]:
                 "weapon": p.weapon,
                 "shield": p.shield,
                 "combat_modules": p.combat_modules,
+                "drone_modules": p.drone_modules,
                 "host": p.host,
             }
             for p in room.players.values()
@@ -168,6 +174,16 @@ async def game_loop() -> None:
                         pass
                 elif msg.get("type") == "cancel_rocket" and player.ship_id:
                     g.cancel_rocket(player.ship_id)
+                elif msg.get("type") == "activate_drone" and player.ship_id:
+                    try:
+                        g.activate_drone(player.ship_id,
+                                         str(msg.get("module", "")),
+                                         float(msg.get("x", 0.0)),
+                                         float(msg.get("y", 0.0)))
+                    except (TypeError, ValueError):
+                        pass
+                elif msg.get("type") == "cancel_leap" and player.ship_id:
+                    g.cancel_leap(player.ship_id)
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -227,6 +243,9 @@ async def handler(ws) -> None:
                 raw_modules = msg.get("combat_modules") or []
                 player.combat_modules = (
                     [m for m in raw_modules if m in game.COMBAT_MODULE_KEYS] + [""] * 4)[:4]
+                raw_drones = msg.get("drone_modules") or []
+                player.drone_modules = (
+                    [m for m in raw_drones if m in game.DRONE_MODULE_KEYS] + [""] * 2)[:2]
                 room.next_pid += 1
                 room.players[ws] = player
                 if room.host_ws is None:
@@ -276,10 +295,26 @@ async def handler(ws) -> None:
                         modules[slot] = module
                         player.combat_modules = modules
                         await broadcast_lobby()
+            elif mtype == "set_drone_module":
+                player = room.players.get(ws)
+                if player is not None and room.status != "playing":
+                    try:
+                        slot = int(msg.get("slot", -1))
+                    except (TypeError, ValueError):
+                        slot = -1
+                    if 0 <= slot < 2:
+                        module = _normalize_drone(msg.get("module"))
+                        drones = list(player.drone_modules)
+                        if module:
+                            drones = [d if d != module else "" for d in drones]
+                        drones[slot] = module
+                        player.drone_modules = drones
+                        await broadcast_lobby()
             elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",
                            "cancel_destiny", "set_bond_target", "cancel_bond",
-                           "set_rocket_target", "cancel_rocket"):
+                           "set_rocket_target", "cancel_rocket",
+                           "activate_drone", "cancel_leap"):
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))

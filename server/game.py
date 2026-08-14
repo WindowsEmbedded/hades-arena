@@ -75,6 +75,7 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "range": 234.0, "interval": 10.0, "interval_ticks": 200,
         "max_targets": 1, "switch_ticks": 0,
         "missile": {"speed": 25.0, "damage": 18000.0, "blast": 60.0, "hp": 250.0},
+        "ships_only": True,
     },
     "rocket_launcher": {
         "label": "火箭发射器",
@@ -83,6 +84,7 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "min_range": 156.0,
         "missile": {"speed": 25.0, "damage": 9850.0, "blast": 120.0, "hp": 1000.0,
                     "suppression": {"damage": 2500.0, "blast": 80.0}},
+        "ships_only": True,
     },
     "chain_ray": {
         "label": "链式射线",
@@ -130,6 +132,39 @@ WEAPONS: Dict[str, Dict[str, Any]] = {
         "range": 200.0, "interval": 5.0, "interval_ticks": 100,
         "max_targets": 16, "switch_ticks": 0,
         "missile": {"speed": 25.0, "damage": 1200.0, "blast": 100.0, "hp": 250.0},
+    },
+    # --- drone weapons (wiki BS lv15; ranges /10) ---
+    "drone_chain_ray": {
+        "label": "链式射线（无人机）", "hidden": True,
+        "dps": 800.0, "range": 160.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 1, "switch_ticks": 60,
+    },
+    "drone_battery_squad": {
+        "label": "无人机炮", "hidden": True,
+        "dps": 206.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 0,
+    },
+    "drone_battery_delta": {
+        "label": "无人机炮", "hidden": True,
+        "dps": 400.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 0,
+    },
+    "drone_battery_cerb": {
+        "label": "冥犬无人机炮", "hidden": True,
+        "dps": 1500.0, "range": 120.0, "interval": 0.5,
+        "interval_ticks": 10, "max_targets": 1, "switch_ticks": 40,
+    },
+    "drone_laser": {
+        "label": "激光炮塔", "hidden": True,
+        "range": 120.0, "interval": 0.2,
+        "interval_ticks": 4, "max_targets": 3, "switch_ticks": 0,
+        "ramp": ((0.0, 200.0), (5.0, 1512.0), (10.0, 2400.0)),
+    },
+    "drone_rocket": {
+        "label": "无人机火箭", "hidden": True,
+        "range": 600.0, "min_range": 140.0, "interval": 12.0, "interval_ticks": 240,
+        "max_targets": 1, "switch_ticks": 0,
+        "missile": {"speed": 100.0, "damage": 5100.0, "blast": 100.0, "hp": 500.0},
     },
 }
 
@@ -203,8 +238,70 @@ COMBAT_MODULES: Dict[str, Dict[str, Any]] = {
     "remote_bomb": {"label": "远程炸弹", "recharge": 60.0, "trigger": 15.0,
                     "bomb": {"hp": 7100.0, "damage": 34000.0, "blast": 120.0,
                              "suppression_damage": 7500.0, "suppression_blast": 80.0}},
+    "leap":      {"label": "信仰之跃", "prep": 10.0, "recharge": 60.0,
+                  "range": 200.0, "damage": 25000.0, "breaks_bond": True},
 }
 COMBAT_MODULE_KEYS = tuple(COMBAT_MODULES.keys())
+
+# Drone modules: wiki Blue Star lv15 values (ranges /10, damage/HP/DPS as-is)
+DRONE_MODULES: Dict[str, Dict[str, Any]] = {
+    "repair": {
+        "label": "维修无人机",
+        "recharge": 60.0, "range": 1000.0,
+        "drone": {"hp": 1000.0, "speed": 200.0, "lifetime": 40.0,
+                  "heal_base": 1750.0, "heal_combat": 7000.0,
+                  "heal_range": 100.0, "heal_max_ships": 3},
+        "sprite": "repair",
+    },
+    "decoy": {
+        "label": "诱饵无人机",
+        "recharge": 60.0, "range": 1000.0,
+        "drone": {"hp": 4000.0, "speed": 200.0, "lifetime": 40.0},
+        "taunt": True, "sprite": "decoy",
+    },
+    "rocket": {
+        "label": "火箭无人机",
+        "recharge": 60.0, "range": 600.0,
+        "drone": {"hp": 300.0, "speed": 150.0, "lifetime": 48.0},
+        "weapon": "drone_rocket", "sprite": "rocket",
+    },
+    "chain_ray": {
+        "label": "链式射线无人机",
+        "recharge": 60.0, "range": 1000.0,
+        "drone": {"hp": 3000.0, "speed": 350.0, "lifetime": 180.0},
+        "weapon": "drone_chain_ray", "sprite": "alpha",
+    },
+    "laser_turret": {
+        "label": "激光炮塔",
+        "recharge": 60.0, "range": 1000.0,
+        "drone": {"hp": 3800.0, "speed": 0.0, "lifetime": 30.0, "setup": 5.0},
+        "weapon": "drone_laser", "sprite": "turret",
+    },
+    "drone_squad": {
+        "label": "无人机小队",
+        "recharge": 60.0, "range": 550.0,
+        "count": 6,
+        "offsets": [(150.0, 150.0), (-150.0, 150.0), (-200.0, 0.0),
+                    (200.0, 0.0), (150.0, -150.0), (-150.0, -150.0)],
+        "drone": {"hp": 500.0, "speed": 350.0, "lifetime": 180.0},
+        "weapon": "drone_battery_squad", "sprite": "alpha",
+    },
+    "delta_drones": {
+        "label": "德尔塔无人机",
+        "recharge": 60.0, "range": 1000.0,
+        "count": 2, "prep": 5.0,
+        "offsets": [(-200.0, 0.0), (200.0, 0.0)],
+        "drone": {"hp": 2000.0, "speed": 350.0, "lifetime": 180.0},
+        "weapon": "drone_battery_delta", "sprite": "alpha",
+    },
+    "cerb_drone": {
+        "label": "冥犬无人机",
+        "recharge": 60.0, "range": 550.0,
+        "drone": {"hp": 20000.0, "speed": 110.0, "lifetime": 120.0},
+        "weapon": "drone_battery_cerb", "cerb": True, "sprite": "cerb",
+    },
+}
+DRONE_MODULE_KEYS = tuple(DRONE_MODULES.keys())
 
 SHIELDS: Dict[str, Dict[str, Any]] = {
     "alpha": {
@@ -387,6 +484,7 @@ class Ship:
     y: float
     heading: float = 0.0
     speed: float = 0.0
+    max_speed: float = 0.0  # per-entity max speed (0 = MAX_SPEED, used by drones)
     hp: float = SHIP_HP
     max_hp: float = SHIP_HP
     alive: bool = True
@@ -451,6 +549,20 @@ class Ship:
     suspend_ticks: int = 0
     suspend_cd_ticks: int = 0
     bomb_cd_ticks: int = 0
+    drone_type: Optional[str] = None      # drone kind (players/cerberus: None)
+    drone_owner: Optional[str] = None     # launching player ship id
+    drone_modules: List[str] = field(default_factory=list)  # up to 2, no duplicates
+    drone_cds: Dict[str, int] = field(default_factory=dict)  # per-module cooldown ticks
+    drone_lifetime_ticks: int = 0         # remaining lifetime before auto-expiry
+    drone_setup_ticks: int = 0            # laser turret setup time remaining
+    drone_rocket_ticks: int = 0           # rocket drone launcher countdown
+    drone_delta_ticks: int = 0            # delta drone teleport countdown
+    drone_delta_target: Optional[Tuple[float, float]] = None
+    turret_ramps: Dict[str, float] = field(default_factory=dict)  # laser turret per-target ramps
+    leap_phase: str = "ready"             # ready | prep | cooldown
+    leap_ticks: int = 0
+    leap_cd_ticks: int = 0
+    leap_target: Optional[Tuple[float, float]] = None  # landing belt park position
 
 
 @dataclass
@@ -499,6 +611,7 @@ class Game:
         self.circle_shrinks_done = 0
         self.missiles: List[Missile] = []
         self._missile_id = 0
+        self._drone_id = 0
         self._parked_slots: Dict[Tuple[float, float], List[int]] = {}
         self._spawn(players, spawn_positions)
         self._spawn_cerberus()
@@ -524,6 +637,8 @@ class Game:
             ship.team = getattr(p, "team", p.id)
             ship.combat_modules = [m for m in getattr(p, "combat_modules", [])
                                    if m in COMBAT_MODULES][:4]
+            ship.drone_modules = [m for m in getattr(p, "drone_modules", [])
+                                  if m in DRONE_MODULES][:2]
             ship.shield_phase = "ready"
             ship.shield_ticks = 0
             if ship.shield == "regen":
@@ -822,6 +937,7 @@ class Game:
             if ship.alive:
                 self._combat(ship, dt)
         self._update_missiles(dt)
+        self._update_drones(dt)
         self._update_shields(dt)
         self._update_combat_modules(dt)
         self._resolve_deaths()
@@ -956,6 +1072,20 @@ class Game:
                 ship.omega_cd_ticks -= 1
             if ship.bomb_cd_ticks > 0:
                 ship.bomb_cd_ticks -= 1
+            if ship.leap_cd_ticks > 0:
+                ship.leap_cd_ticks -= 1
+                if ship.leap_cd_ticks <= 0 and ship.leap_phase == "cooldown":
+                    ship.leap_phase = "ready"
+            if ship.leap_phase == "prep":
+                ship.leap_ticks -= 1
+                if ship.leap_ticks <= 0:
+                    self._do_leap(ship)
+            if ship.drone_cds:
+                for k in list(ship.drone_cds):
+                    if ship.drone_cds[k] > 0:
+                        ship.drone_cds[k] -= 1
+                    else:
+                        del ship.drone_cds[k]
             self._recompute_damage_mult(ship)
 
     def _recompute_damage_mult(self, ship: Ship) -> None:
@@ -1055,9 +1185,10 @@ class Game:
     def _move(self, ship: Ship, dt: float) -> None:
         if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
                 or ship.teleport_phase == "prep" or ship.destiny_phase == "prep"
+                or ship.leap_phase == "prep"
                 or self._inside_enemy_barrier(ship) or self._is_bond_target(ship)):
             ship.speed = 0.0
-            if ship.teleport_phase == "prep":
+            if ship.teleport_phase == "prep" or ship.leap_phase == "prep":
                 ship.heading = math.pi / 4.0  # rest orientation while charging
             return  # disabled/immobilized/charging/inside barrier or bonded
         if ship.waypoints:
@@ -1078,7 +1209,7 @@ class Game:
             if d <= braking:
                 ship.speed = max(0.0, ship.speed - ACCEL * dt)
             else:
-                ship.speed = min(MAX_SPEED * ship.speed_mult * self._suspend_slow(ship),
+                ship.speed = min((ship.max_speed or MAX_SPEED) * ship.speed_mult * self._suspend_slow(ship),
                                  ship.speed + ACCEL * dt)
             ship.heading = math.atan2(dy, dx)
             move = ship.speed * dt
@@ -1101,9 +1232,12 @@ class Game:
         foes = [
             s for s in self.ships.values()
             if s.alive and s.team != ship.team
+            and not (weapon_cfg.get("ships_only") and s.drone_type)
             and weapon_cfg.get("min_range", 0.0) <= _dist(ship.x, ship.y, s.x, s.y) <= rng
         ]
-        foes.sort(key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        # decoy drones taunt: idle weapons prefer them
+        foes.sort(key=lambda s: (0 if s.drone_type == "decoy" else 1,
+                                 _dist(ship.x, ship.y, s.x, s.y)))
         return foes
 
 
@@ -1142,6 +1276,11 @@ class Game:
             return  # dormant until a player arrives in its home sector
         if ship.emp_ticks > 0:
             return  # disabled by EMP: cannot fire
+        if ship.drone_type and ship.weapon not in WEAPONS:
+            return  # support drones (repair/decoy) carry no weapon
+        if ship.drone_type == "laser_turret":
+            self._combat_drone_laser(ship, dt)
+            return
         w = WEAPONS[ship.weapon]
         if ship.weapon == "bomber_launcher":
             self._combat_bomber(ship, w)
@@ -1287,8 +1426,14 @@ class Game:
         slots.append(slot)
         ship.parked_at = key
         ship.parked_slot = slot
-        ship.x = ax
-        ship.y = ay - PARK_OFFSET_AU * (slot + 1)
+        if ship.drone_type:
+            # drones spread horizontally, alternating sides
+            side = 1 if slot % 2 == 0 else -1
+            ship.x = ax + side * PARK_OFFSET_AU * (slot // 2 + 1)
+            ship.y = ay
+        else:
+            ship.x = ax
+            ship.y = ay - PARK_OFFSET_AU * (slot + 1)
 
     def _unpark_ship(self, ship: Ship) -> None:
         if ship.parked_at is None:
@@ -1414,6 +1559,8 @@ class Game:
     def _current_targets(self, ship: Ship) -> List[str]:
         """Target ids the ship is currently attacking: its locked ship target,
         multi-target extras (ships + missiles), or the missile it intercepts when idle."""
+        if ship.weapon not in WEAPONS:
+            return []  # support drones carry no weapon
         w = WEAPONS[ship.weapon]
         if ship.weapon == "bomber_launcher":
             return [t.id for t in self._players_in_sectors(self._bomber_area(ship))]
@@ -1539,6 +1686,236 @@ class Game:
                 if (ship.alive and ship.id != ms.from_id
                         and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast):
                     self._apply_damage(ship, dmg)
+
+    # ---------- drones ----------
+
+    def activate_drone(self, ship_id: str, module: str, x: float, y: float) -> bool:
+        """Deploy a drone module at a map location within its effect radius."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or module not in ship.drone_modules:
+            return False
+        cfg = DRONE_MODULES[module]
+        if ship.drone_cds.get(module, 0) > 0:
+            return False
+        if _dist(ship.x, ship.y, x, y) > cfg["range"]:
+            return False
+        ship.drone_cds[module] = round(cfg["recharge"] / TICK_DT)
+        self._spawn_drones(ship, module, x, y)
+        self.events.append({"kind": "drone_launch", "from": ship.id,
+                            "module": module, "x": round(x, 1), "y": round(y, 1)})
+        return True
+
+    def _spawn_drones(self, owner: Ship, module: str, tx: float, ty: float) -> None:
+        """Spawn the drone(s) for a module. Most fly to the drop point; the laser
+        turret is placed there, and delta drones teleport after a short prep."""
+        cfg = DRONE_MODULES[module]
+        dcfg = cfg["drone"]
+        weapon = cfg.get("weapon", "")
+        team = 0 if cfg.get("cerb") else owner.team
+        sprite = cfg.get("sprite", "alpha")
+        rng = self._rng or random
+
+        def make(sx: float, sy: float,
+                 dest: Optional[Tuple[float, float]] = None) -> Ship:
+            self._drone_id += 1
+            d = Ship(id=f"d{self._drone_id}", player_id=0, name=cfg["label"],
+                     weapon=weapon, color=CERBERUS_COLOR if cfg.get("cerb") else owner.color,
+                     x=sx, y=sy)
+            d.team = team
+            d.drone_type = module
+            d.drone_owner = owner.id
+            d.max_hp = dcfg["hp"]
+            d.hp = dcfg["hp"]
+            d.max_speed = dcfg["speed"]
+            d.drone_lifetime_ticks = round(dcfg["lifetime"] / TICK_DT)
+            d.drone_setup_ticks = round(dcfg.get("setup", 0.0) / TICK_DT)
+            if weapon == "drone_rocket":
+                d.fire_ticks = WEAPONS["drone_rocket"]["interval_ticks"]
+            if dest is not None:
+                d.waypoints = [dest]
+            self.ships[d.id] = d
+            return d
+
+        if module == "laser_turret":
+            d = make(tx, ty)
+            self._park_ship(d, tx, ty)  # parked in place (horizontal slot)
+        elif module == "delta_drones":
+            for ox, oy in cfg.get("offsets", [(-200.0, 0.0), (200.0, 0.0)]):
+                d = make(owner.x + ox, owner.y + oy)
+                d.drone_delta_ticks = round(cfg.get("prep", 5.0) / TICK_DT)
+                d.drone_delta_target = (tx, ty)
+        elif module == "drone_squad":
+            for ox, oy in cfg.get("offsets", []):
+                make(owner.x, owner.y, (tx + ox, ty + oy))
+        else:
+            make(owner.x, owner.y, (tx, ty))
+
+    def _update_drones(self, dt: float) -> None:
+        expired: List[Ship] = []
+        for ship in self.ships.values():
+            if not ship.alive or not ship.drone_type:
+                continue
+            if ship.drone_type == "cerb_drone":
+                self._ai_cerb_drone(ship)
+            if ship.drone_setup_ticks > 0:
+                ship.drone_setup_ticks -= 1
+            if ship.drone_type == "delta_drones" and ship.drone_delta_ticks > 0:
+                ship.drone_delta_ticks -= 1
+                if ship.drone_delta_ticks <= 0 and ship.drone_delta_target:
+                    self._unpark_ship(ship)
+                    tx, ty = ship.drone_delta_target
+                    ship.drone_delta_target = None
+                    self.events.append({"kind": "drone_teleport", "id": ship.id,
+                                        "x": round(tx, 1), "y": round(ty, 1)})
+                    ship.x, ship.y = tx, ty
+                    ship.waypoints = []
+                    ship.speed = 0.0
+                    self._park_ship(ship, tx, ty)
+            ship.drone_lifetime_ticks -= 1
+            if ship.drone_lifetime_ticks <= 0:
+                expired.append(ship)
+        for ship in expired:
+            self._expire_drone(ship)
+
+    def _expire_drone(self, ship: Ship) -> None:
+        if ship.drone_type == "repair":
+            self._drone_repair(ship, base=True)
+        self.events.append({"kind": "drone_expired", "id": ship.id,
+                            "type": ship.drone_type,
+                            "x": round(ship.x, 1), "y": round(ship.y, 1)})
+        self._unpark_ship(ship)
+        self.ships.pop(ship.id, None)
+
+    def _drone_repair(self, drone: Ship, base: bool) -> None:
+        """Repair drone heals friendly battleships in range when it expires/dies."""
+        cfg = DRONE_MODULES["repair"]["drone"]
+        amount = cfg["heal_base"] if base else cfg["heal_combat"]
+        friends = [
+            s for s in self.ships.values()
+            if s.alive and s.id != drone.id and s.player_id != 0 and s.team == drone.team
+            and s.hp < s.max_hp
+            and _dist(s.x, s.y, drone.x, drone.y) <= cfg["heal_range"]
+        ]
+        friends.sort(key=lambda s: _dist(s.x, s.y, drone.x, drone.y))
+        healed = 0.0
+        for f in friends[: int(cfg["heal_max_ships"])]:
+            if healed >= amount:
+                break
+            give = min(f.max_hp - f.hp, amount - healed)
+            if give > 0:
+                f.hp += give
+                healed += give
+                self.events.append({"kind": "repair", "to": f.id, "amount": round(give, 1)})
+
+    def _ai_cerb_drone(self, ship: Ship) -> None:
+        """Hostile cerberus drone: chases the nearest player after deployment."""
+        if ship.waypoints:
+            return  # still sailing (to the drop point or a chase goal)
+        players = [s for s in self.ships.values() if s.alive and s.player_id != 0]
+        if not players:
+            return
+        tgt = min(players, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
+        if _dist(ship.x, ship.y, tgt.x, tgt.y) <= WEAPONS["drone_battery_cerb"]["range"]:
+            ship.target_id = tgt.id
+            return
+        belts = [b for b in self.belts if not b.get("hidden")]
+        if belts:
+            bx, by = min(belts, key=lambda b: _dist(b["x"], b["y"], tgt.x, tgt.y))["x"],                      min(belts, key=lambda b: _dist(b["x"], b["y"], tgt.x, tgt.y))["y"]
+            ship.waypoints = [(bx, by)]
+        else:
+            ship.waypoints = [(tgt.x, tgt.y)]
+
+    def _combat_drone_laser(self, ship: Ship, dt: float) -> None:
+        """Laser turret: 3 independent ramping beams after its setup time."""
+        if ship.drone_setup_ticks > 0:
+            return
+        w = WEAPONS["drone_laser"]
+        ship.fire_ticks -= 1
+        if ship.fire_ticks > 0:
+            return
+        foes = self._enemies_in_range(ship, w)
+        targets = foes[: w["max_targets"]]
+        keep = set()
+        for t in targets:
+            keep.add(t.id)
+            ramp = ship.turret_ramps.get(t.id, 0.0)
+            dps = self._ramp_dps(ramp, w["ramp"])
+            dmg = dps * w["interval"] * ship.damage_mult
+            ship.turret_ramps[t.id] = ramp + w["interval"]
+            self._apply_damage(t, dmg)
+            self.events.append({"kind": "shot", "from": ship.id,
+                                "to": t.id, "weapon": ship.weapon})
+        for tid in list(ship.turret_ramps):
+            if tid not in keep:
+                del ship.turret_ramps[tid]
+        ship.fire_ticks = w["interval_ticks"]
+
+    # ---------- Leap ----------
+
+    def _leap_target(self, ship: Ship) -> Optional[Tuple[float, float]]:
+        """Nearest friendly ship/drone engaged in combat -> landing belt position."""
+        best = None
+        best_dist = float("inf")
+        for s in self.ships.values():
+            if not s.alive or s.id == ship.id or s.team != ship.team:
+                continue
+            if not self._engaged_in_combat(s):
+                continue
+            d = _dist(ship.x, ship.y, s.x, s.y)
+            if d < best_dist:
+                best_dist = d
+                best = s
+        if best is None:
+            return None
+        if best.waypoints:
+            wx, wy = best.waypoints[0]
+            if not self._belt_hidden(wx, wy):
+                return (wx, wy)
+        belts = [b for b in self.belts if not b.get("hidden")]
+        if not belts:
+            return None
+        b = min(belts, key=lambda x: _dist(x["x"], x["y"], best.x, best.y))
+        return (b["x"], b["y"])
+
+    def _belt_hidden(self, x: float, y: float) -> bool:
+        return any(b.get("hidden") and abs(b["x"] - x) < 0.5 and abs(b["y"] - y) < 0.5
+                   for b in self.belts)
+
+    def _engaged_in_combat(self, s: Ship) -> bool:
+        """Player-target combat only (cerberus combat does not count)."""
+        if s.target_id and not s.target_id.startswith(("m", "d")):
+            t = self.ships.get(s.target_id)
+            if t is not None and t.alive and t.player_id != 0 and t.team != s.team:
+                return True
+        for p in self.ships.values():
+            if (p.alive and p.player_id != 0 and p.team != s.team
+                    and p.target_id == s.id):
+                return True
+        return False
+
+    def cancel_leap(self, ship_id: str) -> None:
+        ship = self.ships.get(ship_id)
+        if ship is None or ship.leap_phase != "prep":
+            return
+        ship.leap_phase = "ready"
+        ship.leap_ticks = 0
+        ship.leap_cd_ticks = 0
+        ship.leap_target = None
+
+    def _do_leap(self, ship: Ship) -> None:
+        ship.leap_phase = "cooldown"
+        cfg = COMBAT_MODULES["leap"]
+        tx, ty = ship.leap_target or (ship.x, ship.y)
+        ship.leap_target = None
+        self.events.append({"kind": "leap", "from": ship.id,
+                            "x": round(tx, 1), "y": round(ty, 1)})
+        self._unpark_ship(ship)
+        self._land_at(ship, tx, ty)
+        dmg = self._reduce_aoe(tx, ty, ship.team, cfg["damage"])
+        for s in self.ships.values():
+            if (s.alive and s.id != ship.id and s.team != ship.team
+                    and _dist(s.x, s.y, tx, ty) <= cfg["range"]):
+                self._apply_damage(s, dmg)
 
     def _update_shields(self, dt: float) -> None:
         for ship in self.ships.values():
@@ -1700,6 +2077,21 @@ class Game:
             ship.destiny_cd_ticks = round(cfg["recharge"] / TICK_DT)
             ship.waypoints = []
             ship.speed = 0.0
+            return True
+        if module == "leap":
+            if ship.leap_phase != "ready":
+                return False
+            target = self._leap_target(ship)
+            if target is None:
+                return False  # no friendly unit engaged in combat / no landing belt
+            ship.leap_phase = "prep"
+            ship.leap_ticks = round(cfg["prep"] / TICK_DT)
+            ship.leap_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.leap_target = target
+            ship.waypoints = []
+            ship.speed = 0.0
+            self.events.append({"kind": "leap_prep", "from": ship.id,
+                                "x": round(target[0], 1), "y": round(target[1], 1)})
             return True
         return False
 
@@ -1900,6 +2292,15 @@ class Game:
             ship.alive = False
             ship.waypoints = []
             ship.target_id = None
+            if ship.drone_type:
+                if ship.drone_type == "repair":
+                    self._drone_repair(ship, base=False)  # destroyed early: higher heal
+                self.events.append({"kind": "drone_destroyed", "id": ship.id,
+                                    "type": ship.drone_type,
+                                    "x": round(ship.x, 1), "y": round(ship.y, 1)})
+                self._unpark_ship(ship)
+                self.ships.pop(ship.id, None)
+                continue
             self._unpark_ship(ship)
             self._death_counter += 1
             ship.death_order = self._death_counter
@@ -2052,6 +2453,16 @@ class Game:
                 "chain_linked_to": s.chain_linked_to,
                 "cerberus_type": s.cerberus_type,
                 "cerberus_sector": list(s.cerberus_sector) if s.cerberus_sector else None,
+                "drone_type": s.drone_type,
+                "drone_owner": s.drone_owner,
+                "drone_modules": s.drone_modules,
+                "drone_cds": {k: round(v * TICK_DT, 1) for k, v in s.drone_cds.items()},
+                "drone_lifetime": round(s.drone_lifetime_ticks * TICK_DT, 1),
+                "drone_setup": round(s.drone_setup_ticks * TICK_DT, 1),
+                "leap_phase": s.leap_phase,
+                "leap_ticks": round(s.leap_ticks * TICK_DT, 1),
+                "leap_cd": round(s.leap_cd_ticks * TICK_DT, 1),
+                "leap_target": list(s.leap_target) if s.leap_target else None,
                 "waypoints": [[round(px, 1), round(py, 1)] for px, py in s.waypoints],
                 "pending_dest": [round(s.pending_dest[0], 1), round(s.pending_dest[1], 1)] if s.pending_dest else None,
             })

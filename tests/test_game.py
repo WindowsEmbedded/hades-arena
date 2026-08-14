@@ -2315,3 +2315,307 @@ class LatestCombatModuleTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DroneModuleTest(unittest.TestCase):
+    def make_drone_game(self, weapons, positions, drones):
+        players = [
+            SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
+                            combat_modules=[], drone_modules=list(drones[i]))
+            for i in range(len(weapons))
+        ]
+        return game.Game(players, spawn_positions=positions, rng=random.Random(3))
+
+    def test_equip_2_slots_spawn_and_cd(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["repair", "rocket"], []])
+        a = g.ships["1"]
+        self.assertEqual(a.drone_modules, ["repair", "rocket"])
+        self.assertTrue(g.activate_drone("1", "repair", 200.0, 0.0))
+        self.assertFalse(g.activate_drone("1", "repair", 200.0, 0.0))  # cd
+        self.assertEqual(a.drone_cds.get("repair", 0), round(60.0 / game.TICK_DT))
+        d = g.ships.get("d1")
+        self.assertIsNotNone(d)
+        self.assertEqual(d.drone_type, "repair")
+        self.assertEqual(d.hp, 1000.0)
+        self.assertEqual(d.drone_lifetime_ticks, round(40.0 / game.TICK_DT))
+        self.assertEqual(d.team, 1)
+
+    def test_activate_drone_out_of_range_fails(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["rocket"], []])
+        self.assertFalse(g.activate_drone("1", "rocket", 700.0, 0.0))  # 600 AU range
+        self.assertNotIn("d1", g.ships)
+
+    def test_rocket_drone_fires_missiles_with_wiki_stats(self):
+        g = self.make_drone_game(["battery", "pulse"], [(0.0, 0.0), (800.0, 0.0)],
+                                 [["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        for _ in range(round(12.5 / game.TICK_DT) + 20):
+            g.update()
+        self.assertTrue(any(ms.weapon == "drone_rocket" for ms in g.missiles))
+        ms = next(ms for ms in g.missiles if ms.weapon == "drone_rocket")
+        self.assertEqual(ms.speed, 100.0)
+        self.assertEqual(ms.hp, 500.0)
+        self.assertEqual(ms.damage, 5100.0)
+        self.assertEqual(ms.blast, 100.0)
+        self.assertEqual(ms.dest_x, g.ships["2"].x)
+        # the enemy ship takes damage when the rocket arrives
+        for _ in range(round(10.0 / game.TICK_DT) + 20):
+            g.update()
+        self.assertLess(g.ships["2"].hp, 10000.0)
+
+    def test_rocket_drone_min_range_not_locked(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                 [["rocket"], []])
+        g.activate_drone("1", "rocket", 30.0, 0.0)
+        for _ in range(round(14.0 / game.TICK_DT) + 10):
+            g.update()
+        self.assertFalse(any(ms.weapon == "drone_rocket" for ms in g.missiles))
+
+    def test_chain_ray_drone_beam_damage(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                 [["chain_ray"], []])
+        g.ships["2"].emp_ticks = 9999  # can't retaliate
+        g.activate_drone("1", "chain_ray", 640.0, 0.0)
+        hp0 = g.ships["2"].hp
+        for _ in range(round(6.0 / game.TICK_DT) + 10):
+            g.update()
+        dmg = hp0 - g.ships["2"].hp
+        self.assertGreater(dmg, 2500.0)  # 800 DPS after the ~2s flight
+        self.assertLess(dmg, 800.0 * 6.5)
+
+    def test_laser_turret_setup_then_ramps(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                 [["laser_turret"], []])
+        g.ships["2"].emp_ticks = 9999  # can't retaliate
+        g.activate_drone("1", "laser_turret", 500.0, 0.0)
+        g.ships["d1"].x, g.ships["d1"].y = 680.0, 0.0  # 120 AU from the enemy
+        hp0 = g.ships["2"].hp
+        for _ in range(round(4.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertEqual(g.ships["2"].hp, hp0)  # setup 5s: no fire yet
+        for _ in range(round(6.0 / game.TICK_DT) + 10):
+            g.update()
+        dmg = hp0 - g.ships["2"].hp
+        self.assertGreater(dmg, 2000.0)  # ramps past the 200 DPS stage
+
+    def test_squad_spawns_six_drones(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["drone_squad"], []])
+        g.activate_drone("1", "drone_squad", 300.0, 0.0)
+        drones = [s for s in g.ships.values() if s.drone_type == "drone_squad"]
+        self.assertEqual(len(drones), 6)
+        self.assertTrue(all(d.hp == 500.0 for d in drones))
+        self.assertTrue(all(len(d.waypoints) == 1 for d in drones))
+
+    def test_delta_drones_teleport_after_prep(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["delta_drones"], []])
+        g.activate_drone("1", "delta_drones", 400.0, 0.0)
+        drones = [s for s in g.ships.values() if s.drone_type == "delta_drones"]
+        self.assertEqual(len(drones), 2)
+        for _ in range(round(4.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertNotAlmostEqual(drones[0].x, 400.0, places=0)  # still by the owner
+        for _ in range(round(2.0 / game.TICK_DT) + 10):
+            g.update()
+        self.assertAlmostEqual(drones[0].x, 400.0, delta=40.0)  # parked beside the drop
+        self.assertAlmostEqual(drones[1].x, 400.0, delta=40.0)
+
+    def test_decoy_taunts_idle_weapons(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                 [["decoy"], []])
+        g.activate_drone("1", "decoy", 100.0, 0.0)
+        d = g.ships["d1"]
+        d.x, d.y = 700.0, 0.0  # decoy at 100 from the enemy
+        d.waypoints = []
+        g.ships["1"].x, g.ships["1"].y = 710.0, 0.0  # owner closer (90) but taunt wins
+        for _ in range(round(1.0 / game.TICK_DT) + 3):
+            g.update()
+        self.assertEqual(g.ships["2"].target_id, d.id)  # taunt wins over the owner
+
+    def test_repair_drone_heals_on_expiry(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["repair"], []])
+        g.ships["2"].team = 1  # same team: friendly ship to heal
+        g.ships["2"].x, g.ships["2"].y = 40.0, 0.0
+        g.ships["2"].hp = 9000.0
+        g.activate_drone("1", "repair", 0.0, 0.0)
+        for _ in range(round(40.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertNotIn("d1", g.ships)  # expired and removed
+        self.assertGreater(g.ships["2"].hp, 9000.0)  # healed by up to 1750
+
+    def test_repair_drone_heals_more_when_destroyed(self):
+        g = self.make_drone_game(["battery", "battery", "battery"],
+                                 [(0.0, 0.0), (620.0, 0.0), (800.0, 0.0)],
+                                 [["repair"], [], []])
+        g.ships["2"].team = 1  # ally near the drone
+        g.ships["2"].hp = 2000.0
+        g.activate_drone("1", "repair", 680.0, 0.0)
+        for _ in range(round(6.0 / game.TICK_DT) + 20):  # enemy battery kills it early
+            g.update()
+            if "d1" not in g.ships:
+                break
+        self.assertNotIn("d1", g.ships)
+        self.assertGreater(g.ships["2"].hp, 2000.0)  # 7000 combat heal
+
+    def test_cerb_drone_hostile_to_everyone(self):
+        g = self.make_drone_game(["battery", "battery"], [(440.0, 0.0), (1000.0, 0.0)],
+                                 [["cerb_drone"], []])
+        g.activate_drone("1", "cerb_drone", 500.0, 0.0)
+        d = g.ships["d1"]
+        self.assertEqual(d.team, 0)
+        for _ in range(round(4.0 / game.TICK_DT) + 10):
+            g.update()
+        # the launcher's battery can attack its own cerberus drone
+        self.assertLess(d.hp, 20000.0)
+        # and the drone attacks the launcher (nearest player)
+        self.assertLess(g.ships["1"].hp, 10000.0)
+
+    def test_own_weapon_ignores_own_drone(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (0.0, 100.0)],
+                                 [["repair"], []])
+        g.activate_drone("1", "repair", 0.0, 0.0)
+        for _ in range(round(1.5 / game.TICK_DT) + 5):
+            g.update()
+        d = g.ships["d1"]
+        self.assertEqual(d.hp, 1000.0)  # own battery never fired at it
+        self.assertEqual(g.ships["1"].target_id, "2")  # targets the enemy instead
+
+    def test_ally_shield_protects_drone(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="ally",
+                            combat_modules=[], drone_modules=["drone_squad"]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(350.0, 30.0), (460.0, 0.0)], rng=random.Random(3))
+        g.ships["1"].team = 1
+        g.ships["2"].team = 2
+        g.activate_drone("1", "drone_squad", 350.0, 0.0)
+        d = g.ships["d1"]
+        d.x, d.y = 350.0, 0.0
+        d.waypoints = []
+        g.activate_shield("1")  # ally shield covering the drone
+        hp0 = d.hp
+        for _ in range(round(2.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertGreaterEqual(d.hp, hp0)  # ally shield absorbs the enemy fire
+
+    def test_amplifier_boosts_drone_damage(self):
+        g = self.make_drone_game(["battery", "battery"], [(350.0, 0.0), (500.0, 0.0)],
+                                 [["drone_squad"], []])
+        g.ships["1"].combat_modules = ["amplifier"]
+        g.activate_drone("1", "drone_squad", 350.0, 0.0)
+        g.ships["d1"].x, g.ships["d1"].y = 350.0, 0.0
+        g.activate_module("1", "amplifier")
+        for _ in range(2):
+            g.update()
+        self.assertAlmostEqual(g.ships["d1"].damage_mult, 4.0)
+
+    def test_drones_destroyed_outside_circle(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["repair"], []])
+        g.activate_drone("1", "repair", 500.0, 0.0)
+        g.ships["d1"].x, g.ships["d1"].y = 500.0, 0.0
+        g.circle_radius = 100.0
+        g.circle_next_radius = 60.0
+        g.circle_next_shrink_at = g.elapsed
+        for _ in range(2):
+            g.update()
+        self.assertNotIn("d1", g.ships)
+
+    def test_drone_parks_horizontally_next_to_ship(self):
+        g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                 [["repair"], []])
+        ship = g.ships["1"]
+        g._park_ship(ship, 100.0, 0.0)  # ship: slot 0, parked below (100, -35)
+        g.activate_drone("1", "repair", 100.0, 0.0)
+        d = g.ships["d1"]
+        for _ in range(round(3.0 / game.TICK_DT) + 10):
+            g.update()
+            if d.parked_at is not None:
+                break
+        self.assertIsNotNone(d.parked_at)
+        self.assertEqual(d.parked_slot, 1)
+        self.assertAlmostEqual(d.y, 0.0, places=1)   # horizontal, not below
+        self.assertAlmostEqual(d.x, 100.0 - 35.0, delta=1.0)  # left side of the belt
+
+
+class LeapModuleTest(unittest.TestCase):
+    def make_leap_game(self, weapons, positions, modules, drones=None):
+        players = [
+            SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
+                            combat_modules=list(modules[i]),
+                            drone_modules=list(drones[i]) if drones else [])
+            for i in range(len(weapons))
+        ]
+        return game.Game(players, spawn_positions=positions, rng=random.Random(3))
+
+    def test_leap_requires_engaged_friendly_unit(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
+                                [["leap"], []])
+        self.assertFalse(g.activate_module("1", "leap"))  # no friendly unit in combat
+
+    def test_leap_to_engaged_friendly_drone(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                [["leap"], []], drones=[["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        # let the rocket drone start firing at the enemy
+        for _ in range(round(13.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertTrue(g.activate_module("1", "leap"))
+        a = g.ships["1"]
+        self.assertEqual(a.leap_phase, "prep")
+        self.assertEqual(a.leap_ticks, round(10.0 / game.TICK_DT))
+        self.assertEqual(a.leap_cd_ticks, round(60.0 / game.TICK_DT))
+        self.assertIsNotNone(a.leap_target)
+        bx, by = a.leap_target
+        # park the enemy at the landing belt so the AoE hits it
+        g.ships["2"].x, g.ships["2"].y = bx, by
+        for _ in range(round(10.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertEqual(a.leap_phase, "cooldown")
+        self.assertAlmostEqual(a.x, bx, places=0)
+        self.assertAlmostEqual(a.y, by - game.PARK_OFFSET_AU, delta=1.0)  # parked below the belt
+        self.assertLessEqual(g.ships["2"].hp, 0.0)  # took the full 25000
+
+    def test_leap_uses_friendly_destination_belt(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (900.0, 0.0)],
+                                [["leap"], []], drones=[["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        for _ in range(round(13.0 / game.TICK_DT) + 5):
+            g.update()
+        d = g.ships["d1"]
+        belts = [b for b in g.belts if not b.get("hidden")]
+        target_belt = min(belts, key=lambda b: math.hypot(b["x"] - d.x, b["y"] - d.y))
+        d.waypoints = [(target_belt["x"], target_belt["y"])]
+        self.assertTrue(g.activate_module("1", "leap"))
+        self.assertEqual(g.ships["1"].leap_target, (target_belt["x"], target_belt["y"]))
+
+    def test_leap_cancel_no_cd(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                [["leap"], []], drones=[["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        for _ in range(round(13.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertTrue(g.activate_module("1", "leap"))
+        g.cancel_leap("1")
+        a = g.ships["1"]
+        self.assertEqual(a.leap_phase, "ready")
+        self.assertEqual(a.leap_cd_ticks, 0)
+
+    def test_leap_breaks_bond(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                [["leap", "bond"], []], drones=[["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        for _ in range(round(13.0 / game.TICK_DT) + 5):
+            g.update()
+        g.ships["1"].bond_phase = "active"
+        g.ships["1"].bond_target_id = "2"
+        self.assertTrue(g.activate_module("1", "leap"))
+        for _ in range(round(10.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertNotEqual(g.ships["1"].bond_phase, "active")
