@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, DRONE_MODULES, DRONE_MODULE_ICONS, WeaponKey } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -136,6 +136,16 @@ interface ShipSnap {
   suspend_ticks?: number;
   suspend_cd?: number;
   bomb_cd?: number;
+  drone_type?: string | null;
+  drone_owner?: string | null;
+  drone_modules?: string[];
+  drone_cds?: Record<string, number>;
+  drone_lifetime?: number;
+  drone_setup?: number;
+  leap_phase?: string;
+  leap_ticks?: number;
+  leap_cd?: number;
+  leap_target?: [number, number] | null;
 }
 
 interface ShotEvent {
@@ -282,6 +292,16 @@ interface RenderShip {
   suspendTicks: number;
   suspendCd: number;
   bombCd: number;
+  droneType: string | null;
+  droneOwner: string | null;
+  droneModules: string[];
+  droneCds: Record<string, number>;
+  droneLifetime: number;
+  droneSetup: number;
+  leapPhase: string;
+  leapTicks: number;
+  leapCd: number;
+  leapTarget: [number, number] | null;
 }
 
 interface Beam {
@@ -388,10 +408,12 @@ export class GameScreen {
   private bombRed: HTMLCanvasElement | null = null;
   private bondPicking = false;
   private rocketAiming: string | null = null;
+  private dronePicking: string | null = null;
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
   private blastBase: HTMLCanvasElement | null = null;
   private cerberusSprites: Record<string, HTMLCanvasElement | null> = {};
+  private droneSprites: Record<string, HTMLCanvasElement | null> = {};
   private allyBaseBlue: HTMLCanvasElement | null = null;
   private allyBaseRed: HTMLCanvasElement | null = null;
   private allyRingBlue: HTMLCanvasElement | null = null;
@@ -538,6 +560,29 @@ export class GameScreen {
     loadCerb('sentinel', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('guardian', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('colossus', 'img/Fighter_DrkNeb_Cerberus2.png');
+    const loadDrone = (key: string, src: string, fb: string) => {
+      const img = new Image();
+      img.onload = () => {
+        this.droneSprites[`${key}-blue`] = tintImage(img, '#80D8FB');
+        this.droneSprites[`${key}-red`] = tintImage(img, '#FF608E');
+        this.droneSprites[`${key}-cerb`] = tintImage(img, CERBERUS_COLOR);
+      };
+      img.onerror = () => {
+        const fbi = new Image();
+        fbi.onload = () => {
+          this.droneSprites[`${key}-blue`] = tintImage(fbi, '#80D8FB');
+          this.droneSprites[`${key}-red`] = tintImage(fbi, '#FF608E');
+          this.droneSprites[`${key}-cerb`] = tintImage(fbi, CERBERUS_COLOR);
+        };
+        fbi.src = fb;
+      };
+      img.src = src;
+    };
+    loadDrone('alpha', 'img/AlphaDrone_lv3.png', 'img/Battleship_lv7.png');
+    loadDrone('repair', 'img/RepairDrone_DrkNeb_lv5.png', 'img/AlphaDrone_lv3.png');
+    loadDrone('decoy', 'img/DecoyDrone_DrkNeb_lv5.png', 'img/AlphaDrone_lv3.png');
+    loadDrone('turret', 'img/Mod_TurretLaser_Icon.png', 'img/AlphaDrone_lv3.png');
+    loadDrone('cerb', 'img/cerberus/Guardian.png', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('interceptor', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('bomber', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('phoenix', 'img/Fighter_DrkNeb_Cerberus2.png');
@@ -695,6 +740,16 @@ export class GameScreen {
             this.updateSelHint();
             return;
           }
+        }
+        return;
+      }
+      if (this.dronePicking && me && me.alive) {
+        const cfg = DRONE_MODULES[this.dronePicking];
+        if (cfg && Math.hypot(wx - me.cx, wy - me.cy) <= cfg.range) {
+          this.send({ type: 'activate_drone', module: this.dronePicking, x: wx, y: wy });
+          this.dronePicking = null;
+          this.updateSelHint();
+          return;
         }
         return;
       }
@@ -892,7 +947,17 @@ export class GameScreen {
     if (key === 'remote_bomb') {
       return ship.bombCd > 0 ? `CD ${ship.bombCd.toFixed(1)}s` : '可用';
     }
+    if (key === 'leap') {
+      if (ship.leapPhase === 'prep') return `准备 ${ship.leapTicks.toFixed(1)}s`;
+      if (ship.leapPhase === 'cooldown') return `CD ${ship.leapCd.toFixed(1)}s`;
+      return '可用';
+    }
     return '';
+  }
+
+  private droneStatusText(ship: RenderShip, key: string): string {
+    const cd = ship.droneCds[key] || 0;
+    return cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
   }
 
   private handleTeleportClick(): void {
@@ -931,6 +996,11 @@ export class GameScreen {
 
   private shipStatusText(me: RenderShip): string {
     if (!me.alive) return '已阵亡';
+    if (me.droneType) {
+      if (me.waypoints.length > 0) return `移动中 · 剩余 ${this.travelTimeLeft(me).toFixed(1)}s`;
+      if (me.droneType === 'laser_turret' && me.droneSetup > 0) return `部署中 ${me.droneSetup.toFixed(1)}s`;
+      return `剩余寿命 ${me.droneLifetime.toFixed(1)}s`;
+    }
     const hasVisibleBelt = (x: number, y: number): boolean => {
       for (const b of this.map.belts) {
         if (this.hiddenBelts.has(b.id)) continue;
@@ -955,9 +1025,10 @@ export class GameScreen {
   }
 
   private travelTimeLeft(me: RenderShip): number {
-    let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / SHIP.speed;
+    const spd = me.droneType ? (DRONE_MODULES[me.droneType]?.speed || SHIP.speed) : SHIP.speed;
+    let remain = Math.hypot(me.waypoints[0][0] - me.cx, me.waypoints[0][1] - me.cy) / spd;
     for (let i = 1; i < me.waypoints.length; i++) {
-      remain += Math.hypot(me.waypoints[i][0] - me.waypoints[i - 1][0], me.waypoints[i][1] - me.waypoints[i - 1][1]) / SHIP.speed;
+      remain += Math.hypot(me.waypoints[i][0] - me.waypoints[i - 1][0], me.waypoints[i][1] - me.waypoints[i - 1][1]) / spd;
     }
     return remain;
   }
@@ -981,6 +1052,11 @@ export class GameScreen {
       this.updateSelHint();
       return;
     }
+    if (this.dronePicking) {
+      this.dronePicking = null;
+      this.updateSelHint();
+      return;
+    }
     const meEsc = this.ships.get(this.myShipId);
     if (meEsc && meEsc.alive && meEsc.teleportPhase === 'prep') {
       this.send({ type: 'cancel_teleport' });
@@ -988,6 +1064,10 @@ export class GameScreen {
     }
     if (meEsc && meEsc.alive && meEsc.destinyPhase === 'prep') {
       this.send({ type: 'cancel_destiny' });
+      return;
+    }
+    if (meEsc && meEsc.alive && meEsc.leapPhase === 'prep') {
+      this.send({ type: 'cancel_leap' });
       return;
     }
     if (this.selectMode !== 'off') {
@@ -1078,6 +1158,14 @@ export class GameScreen {
       this.hintEl.style.display = 'none';
       return;
     }
+    if (this.dronePicking) {
+      const cfg = DRONE_MODULES[this.dronePicking];
+      this.selHintEl.textContent = `请单击选择${cfg?.label || '无人机'}落点（ESC 取消）`;
+      this.selHintEl.style.display = 'block';
+      this.confirmRowEl.style.display = 'none';
+      this.hintEl.style.display = 'none';
+      return;
+    }
     if (this.selectMode === 'picking') {
       this.selHintEl.textContent = '请单击选择小行星（ESC/F3 取消）';
       this.selHintEl.style.display = 'block';
@@ -1160,6 +1248,16 @@ export class GameScreen {
           suspendTicks: s.suspend_ticks || 0,
           suspendCd: s.suspend_cd || 0,
           bombCd: s.bomb_cd || 0,
+          droneType: s.drone_type || null,
+          droneOwner: s.drone_owner || null,
+          droneModules: s.drone_modules || [],
+          droneCds: s.drone_cds || {},
+          droneLifetime: s.drone_lifetime || 0,
+          droneSetup: s.drone_setup || 0,
+          leapPhase: s.leap_phase || 'ready',
+          leapTicks: s.leap_ticks || 0,
+          leapCd: s.leap_cd || 0,
+          leapTarget: s.leap_target ? [s.leap_target[0], s.leap_target[1]] : null,
         };
         this.ships.set(s.id, rs);
       }
@@ -1218,6 +1316,16 @@ export class GameScreen {
       rs.suspendTicks = s.suspend_ticks || 0;
       rs.suspendCd = s.suspend_cd || 0;
       rs.bombCd = s.bomb_cd || 0;
+      rs.droneType = s.drone_type || null;
+      rs.droneOwner = s.drone_owner || null;
+      rs.droneModules = s.drone_modules || [];
+      rs.droneCds = s.drone_cds || {};
+      rs.droneLifetime = s.drone_lifetime || 0;
+      rs.droneSetup = s.drone_setup || 0;
+      rs.leapPhase = s.leap_phase || 'ready';
+      rs.leapTicks = s.leap_ticks || 0;
+      rs.leapCd = s.leap_cd || 0;
+      rs.leapTarget = s.leap_target ? [s.leap_target[0], s.leap_target[1]] : null;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1262,6 +1370,14 @@ export class GameScreen {
         this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 300, color: 'rgba(255,140,40,0.95)', t0: now });
       } else if (ev.kind === 'amplifier') {
         this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 130, color: 'rgba(190,120,255,0.9)', t0: now });
+      } else if (ev.kind === 'leap_prep') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: COMBAT_MODULES.leap.range || 200, color: 'rgba(128,216,251,0.5)', t0: now });
+      } else if (ev.kind === 'leap') {
+        this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: 'leap' });
+      } else if (ev.kind === 'drone_teleport') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: 60, color: 'rgba(128,216,251,0.7)', t0: now });
+      } else if (ev.kind === 'drone_destroyed' || ev.kind === 'drone_expired') {
+        this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: 'drone' });
       }
     }
     if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
@@ -1287,13 +1403,16 @@ export class GameScreen {
     const keys: string[] = [ship.weapon];
     if (ship.shieldType && ship.shieldType !== 'none') keys.push(ship.shieldType);
     for (const m of ship.combatModules || []) keys.push(m);
+    for (const m of ship.droneModules || []) keys.push(m);
     for (const key of keys) {
       const wrap = document.createElement('div');
       wrap.className = 'modIcon';
       const sq = document.createElement('div');
       sq.className = 'sq';
       const img = document.createElement('img');
-      img.src = MODULE_ICONS[key] || '';
+      img.src = (ship.droneModules || []).includes(key)
+        ? (DRONE_MODULE_ICONS[key] || '')
+        : (MODULE_ICONS[key] || '');
       img.alt = key;
       sq.appendChild(img);
       wrap.appendChild(sq);
@@ -1319,6 +1438,23 @@ export class GameScreen {
             else if (key === 'bond') this.handleBondClick();
             else if (key === 'delta_rocket' || key === 'omega_rocket') this.handleRocketClick(key);
             else this.send({ type: 'activate_module', module: key });
+          });
+        }
+      } else if ((ship.droneModules || []).includes(key)) {
+        this.moduleStatusEls[key] = st;
+        this.moduleSquares[key] = sq;
+        sq.addEventListener('mouseenter', () => { this.hoveredModule = key; });
+        sq.addEventListener('mouseleave', () => { if (this.hoveredModule === key) this.hoveredModule = null; });
+        if (own) {
+          sq.classList.add('clickable');
+          sq.addEventListener('click', () => {
+            if (this.dronePicking === key) {
+              this.dronePicking = null;
+              this.updateSelHint();
+              return;
+            }
+            this.dronePicking = key;
+            this.updateSelHint();
           });
         }
       } else if (key === ship.weapon) {
@@ -1464,16 +1600,22 @@ export class GameScreen {
       this.tpBarEl.style.display = 'none';
     } else {
       const ship = shown.ship;
-      this.shipTitleEl.textContent = ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
-      const shownPrep = ship.teleportPhase === 'prep';
+      this.shipTitleEl.textContent = ship.droneType
+        ? `无人机 · ${DRONE_MODULES[ship.droneType]?.label || ship.droneType}`
+        : (ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰');
+      const shownPrep = ship.teleportPhase === 'prep' || ship.leapPhase === 'prep';
       this.shipStatusEl.textContent = ship.empTicks > 0
         ? `已瘫痪 ${(ship.empTicks * 0.05).toFixed(1)}s`
-        : shownPrep
+        : ship.teleportPhase === 'prep'
           ? '正在激活瞬间传送'
-          : this.shipStatusText(ship);
+          : ship.leapPhase === 'prep'
+            ? '正在激活信仰之跃'
+            : this.shipStatusText(ship);
       if (shownPrep) {
-        const left = Math.max(0, ship.teleportTicks); // snapshot already sends seconds
-        const total = COMBAT_MODULES.teleport.prep || 5;
+        const left = Math.max(0, ship.teleportPhase === 'prep' ? ship.teleportTicks : ship.leapTicks);
+        const total = ship.teleportPhase === 'prep'
+          ? (COMBAT_MODULES.teleport.prep || 5)
+          : (COMBAT_MODULES.leap.prep || 10);
         this.tpFillEl.style.width = `${Math.max(0, Math.min(100, left / total * 100)).toFixed(1)}%`;
         this.tpSecEl.textContent = `${left.toFixed(1)}秒`;
         this.tpBarEl.style.display = 'block';
@@ -1489,7 +1631,7 @@ export class GameScreen {
     // module icons follow the shown target (hidden for missiles)
     const iconShip = shown.kind === 'ship' ? shown.ship : null;
     const iconsKey = iconShip
-      ? `ship:${iconShip.id}:${(iconShip.combatModules || []).join(',')}`
+      ? `ship:${iconShip.id}:${(iconShip.combatModules || []).join(',')}|${(iconShip.droneModules || []).join(',')}`
       : 'none';
     if (this.iconsKey !== iconsKey) {
       this.iconsKey = iconsKey;
@@ -1549,6 +1691,10 @@ export class GameScreen {
     for (const key of ship.combatModules || []) {
       const el = this.moduleStatusEls[key];
       if (el) el.textContent = this.moduleStatusText(ship, key);
+    }
+    for (const key of ship.droneModules || []) {
+      const el = this.moduleStatusEls[key];
+      if (el) el.textContent = this.droneStatusText(ship, key);
     }
   }
 
@@ -1905,6 +2051,31 @@ export class GameScreen {
         }
       }
     }
+    // drone module deploy range: hovering the icon or while picking a drop point
+    const droneHover = this.hoveredModule && DRONE_MODULES[this.hoveredModule]
+      ? this.hoveredModule : this.dronePicking;
+    if (droneHover && this.inspected?.kind === 'ship') {
+      const rs = this.ships.get(this.inspected.id);
+      if (rs && rs.alive && (rs.droneModules || []).includes(droneHover)) {
+        const cfg = DRONE_MODULES[droneHover];
+        const hx = this.toScreenX(rs.cx);
+        const hy = this.toScreenY(rs.cy);
+        const dr = cfg.range * this.transform.scale;
+        ctx.beginPath();
+        ctx.arc(hx, hy, dr, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
+        if (rs.id === this.myShipId) {
+          ctx.font = '12px sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(255,255,255,0.85)';
+          ctx.fillText(`部署范围 ${cfg.range} AU`, hx, hy - dr - 8);
+        }
+      }
+    }
     // teleport target picking: always show the own ship's radius
     if (this.teleportPicking) {
       const me = this.ships.get(this.myShipId);
@@ -1930,6 +2101,11 @@ export class GameScreen {
         ? Math.max(0, ...rs.dualRamps)
         : rs.laserRamp;
       return rampDps(rampTime, ramp) * mult;
+    }
+    if (rs.weapon === 'drone_laser') {
+      // turret beam: show the max ramp stage (2400 DPS) as its nominal DPS
+      const ramp = w.ramp || [];
+      return rampDps(1e9, ramp) * mult;
     }
     if (rs.weapon === 'barrage') {
       let extras = 0;
@@ -1980,6 +2156,32 @@ export class GameScreen {
       return;
     }
     const ship = shown?.kind === 'ship' ? shown.ship : this.ships.get(this.myShipId);
+    if (ship && ship.droneType) {
+      const dc = DRONE_MODULES[ship.droneType];
+      title.textContent = `无人机 · ${dc?.label || ship.droneType}`;
+      panel.appendChild(title);
+      const w = WEAPONS[ship.weapon as WeaponKey];
+      this.addDetailRow(panel, '生命', `${Math.ceil(ship.hp)}/${ship.maxHp}`);
+      if (dc?.speed) this.addDetailRow(panel, '速度', `${dc.speed} AU/s`);
+      this.addDetailRow(panel, '剩余寿命', `${ship.droneLifetime.toFixed(1)}s`);
+      if (ship.droneType === 'laser_turret' && ship.droneSetup > 0) {
+        this.addDetailRow(panel, '部署', `剩余 ${ship.droneSetup.toFixed(1)}s`);
+      }
+      if (w) {
+        this.addDetailRow(panel, '武器', w.label);
+        this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
+        this.addDetailRow(panel, '射程', `${w.range} AU`);
+        if (w.minRange) this.addDetailRow(panel, '最小射程', `${w.minRange} AU`);
+        this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
+        if (dc?.missile) {
+          this.addDetailRow(panel, '火箭速度', `${dc.missile.speed} AU/s`);
+          this.addDetailRow(panel, '火箭生命', `${dc.missile.hp}`);
+          this.addDetailRow(panel, '爆炸伤害', `${dc.missile.damage.toLocaleString()}（范围 ${dc.missile.blast} AU）`);
+        }
+      }
+      panel.hidden = false;
+      return;
+    }
     title.textContent = ship && ship.id !== this.myShipId ? `敌舰 ${ship.name}` : '战斗舰';
     panel.appendChild(title);
     if (ship && ship.alive) {
@@ -2284,13 +2486,16 @@ export class GameScreen {
   private drawTeleportRoutes(): void {
     const ctx = this.ctx;
     for (const rs of this.ships.values()) {
-      if (!rs.alive || rs.teleportPhase !== 'prep' || !rs.teleportTarget) continue;
+      const prepT = rs.teleportPhase === 'prep' ? rs.teleportTarget : null;
+      const prepL = rs.leapPhase === 'prep' ? rs.leapTarget : null;
+      const tgt = prepT || prepL;
+      if (!rs.alive || !tgt) continue;
       const own = rs.id === this.myShipId;
       const color = rs.cerberusType ? '#FEAFCD' : own ? '#80D8FB' : '#FF608E';
       const x0 = this.toScreenX(rs.cx);
       const y0 = this.toScreenY(rs.cy);
-      const tx = this.toScreenX(rs.teleportTarget[0]);
-      const ty = this.toScreenY(rs.teleportTarget[1]);
+      const tx = this.toScreenX(tgt[0]);
+      const ty = this.toScreenY(tgt[1]);
       ctx.beginPath();
       ctx.setLineDash([8, 8]);
       ctx.strokeStyle = own ? 'rgba(128,216,251,0.85)'
@@ -2340,23 +2545,35 @@ export class GameScreen {
       const x = this.toScreenX(rs.cx);
       const y = this.toScreenY(rs.cy);
       const own = rs.id === this.myShipId;
-      const sprite = rs.cerberusType
+      const isDrone = !!rs.droneType;
+      let sprite = rs.cerberusType
         ? (this.cerberusSprites[rs.cerberusType] || null)
         : (own ? this.spriteBlue : this.spriteRed);
+      if (isDrone) {
+        const sk = rs.droneType === 'repair' ? 'repair'
+          : rs.droneType === 'decoy' ? 'decoy'
+          : rs.droneType === 'laser_turret' ? 'turret'
+          : rs.droneType === 'cerb_drone' ? 'cerb' : 'alpha';
+        const tone = rs.droneType === 'cerb_drone' ? 'cerb'
+          : (rs.droneOwner === this.myShipId ? 'blue' : 'red');
+        sprite = this.droneSprites[`${sk}-${tone}`] || null;
+      }
       let topOffset: number;
 
       if (sprite) {
         let dw = SPRITE_W_PX;
         let dh = SPRITE_H_PX;
-        if (rs.cerberusType) {
-          // keep the cerberus sprite's natural aspect ratio (no stretching)
+        if (rs.cerberusType || isDrone) {
+          // keep the sprite's natural aspect ratio (no stretching)
           const ar = sprite.width / sprite.height;
-          if (ar * SPRITE_H_PX > SPRITE_W_PX) {
-            dw = SPRITE_W_PX;
-            dh = SPRITE_W_PX / ar;
+          const mw = isDrone ? 34 : SPRITE_W_PX;
+          const mh = isDrone ? 34 : SPRITE_H_PX;
+          if (ar * mh > mw) {
+            dw = mw;
+            dh = mw / ar;
           } else {
-            dh = SPRITE_H_PX;
-            dw = SPRITE_H_PX * ar;
+            dh = mh;
+            dw = mh * ar;
           }
         }
         ctx.save();
@@ -2397,14 +2614,16 @@ export class GameScreen {
         topOffset = r;
       }
 
-      // center dot
-      ctx.beginPath();
-      ctx.arc(x, y, 2, 0, Math.PI * 2);
-      ctx.fillStyle = '#000000';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(0,0,0,0.5)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      // center dot (battleships only)
+      if (!isDrone) {
+        ctx.beginPath();
+        ctx.arc(x, y, 2, 0, Math.PI * 2);
+        ctx.fillStyle = '#000000';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(0,0,0,0.5)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+      }
 
       // shield visual while active
       if (rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse') {

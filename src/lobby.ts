@@ -1,4 +1,4 @@
-import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS } from './constants.js';
+import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS, DRONE_MODULES, DRONE_MODULE_KEYS } from './constants.js';
 
 function $<T extends HTMLElement>(doc: Document, id: string): T {
   const el = doc.getElementById(id);
@@ -12,22 +12,24 @@ interface LobbyState {
   target_count: number;
   cerberus_level?: string;
   host_id: number | null;
-  players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; host: boolean }>;
+  players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; drone_modules?: string[]; host: boolean }>;
 }
 
 export class Lobby {
-  private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[]) => void;
+  private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
   private onShieldChange?: (shield: string) => void;
   private onModuleChange?: (slot: number, module: string) => void;
+  private onDroneChange?: (slot: number, module: string) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
   private weapon: HTMLSelectElement;
   private shield: HTMLSelectElement;
   private moduleSelects: HTMLSelectElement[] = [];
+  private droneSelects: HTMLSelectElement[] = [];
   private connectBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
@@ -43,18 +45,20 @@ export class Lobby {
     defaultName: string;
     defaultWeapon: string;
     defaultShield: string;
-    onConnect?: (url: string, name: string, weapon: string, shield: string, modules: string[]) => void;
+    onConnect?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
     onStart?: (count: number, cerberusLevel: string) => void;
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
     onShieldChange?: (shield: string) => void;
     onModuleChange?: (slot: number, module: string) => void;
+    onDroneChange?: (slot: number, module: string) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
     this.weapon = $(doc, 'weapon');
     this.shield = $(doc, 'shield');
     this.moduleSelects = [1, 2, 3, 4].map((n) => $(doc, `module${n}`));
+    this.droneSelects = [1, 2].map((n) => $(doc, `drone${n}`));
     this.connectBtn = $(doc, 'connectBtn');
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
@@ -69,6 +73,7 @@ export class Lobby {
     this.onWeaponChange = opts.onWeaponChange;
     this.onShieldChange = opts.onShieldChange;
     this.onModuleChange = opts.onModuleChange;
+    this.onDroneChange = opts.onDroneChange;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -106,6 +111,23 @@ export class Lobby {
         this.onModuleChange?.(i, sel.value);
       });
     }
+    for (const [i, sel] of this.droneSelects.entries()) {
+      sel.replaceChildren();
+      const empty = doc.createElement('option');
+      empty.value = '';
+      empty.textContent = '无';
+      sel.appendChild(empty);
+      for (const key of DRONE_MODULE_KEYS) {
+        const opt = doc.createElement('option');
+        opt.value = key;
+        opt.textContent = DRONE_MODULES[key].label;
+        sel.appendChild(opt);
+      }
+      sel.addEventListener('change', () => {
+        this.updateDroneOptions();
+        this.onDroneChange?.(i, sel.value);
+      });
+    }
     if (opts.defaultName) this.playerName.value = opts.defaultName;
 
     this.targetCount.replaceChildren();
@@ -133,7 +155,7 @@ export class Lobby {
       const shield = this.shield.value;
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
-      this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value));
+      this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
     });
 
     this.startBtn.addEventListener('click', () => {
@@ -155,7 +177,7 @@ export class Lobby {
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
-      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value, this.moduleSelects.map((sel) => sel.value));
+      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
     }
   }
 
@@ -166,6 +188,16 @@ export class Lobby {
   private updateModuleOptions(): void {
     const chosen = this.moduleSelects.map((s) => s.value).filter(Boolean);
     for (const sel of this.moduleSelects) {
+      for (const opt of [...sel.options]) {
+        if (opt.value === '') continue;
+        opt.disabled = chosen.includes(opt.value) && sel.value !== opt.value;
+      }
+    }
+  }
+
+  private updateDroneOptions(): void {
+    const chosen = this.droneSelects.map((s) => s.value).filter(Boolean);
+    for (const sel of this.droneSelects) {
       for (const opt of [...sel.options]) {
         if (opt.value === '') continue;
         opt.disabled = chosen.includes(opt.value) && sel.value !== opt.value;
@@ -202,6 +234,12 @@ export class Lobby {
         sel.value = me.combat_modules[i] || '';
       }
       this.updateModuleOptions();
+    }
+    if (me && me.drone_modules) {
+      for (const [i, sel] of this.droneSelects.entries()) {
+        sel.value = me.drone_modules[i] || '';
+      }
+      this.updateDroneOptions();
     }
 
     if (state.status === 'playing') {

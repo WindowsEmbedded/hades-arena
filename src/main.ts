@@ -30,10 +30,10 @@ const lobby = new Lobby(document, {
   defaultName: params.get('name') || '玩家1',
   defaultWeapon: params.get('weapon') || 'battery',
   defaultShield: params.get('shield') || 'none',
-  onConnect: (url, name, weapon, shield, modules) => {
+  onConnect: (url, name, weapon, shield, modules, drones) => {
     conn = new Connection(url);
     conn.onOpen = () => {
-      conn!.send({ type: 'join', name, weapon, shield, combat_modules: modules || [] });
+      conn!.send({ type: 'join', name, weapon, shield, combat_modules: modules || [], drone_modules: drones || [] });
     };
     conn.onClose = () => {
       lobby.setConnecting(false);
@@ -48,6 +48,7 @@ const lobby = new Lobby(document, {
   onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
   onShieldChange: (shield) => conn?.send({ type: 'set_shield', shield }),
   onModuleChange: (slot, module) => conn?.send({ type: 'set_module', slot, module }),
+  onDroneChange: (slot, module) => conn?.send({ type: 'set_drone_module', slot, module }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 

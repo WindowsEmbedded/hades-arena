@@ -232,6 +232,17 @@ export const MODULE_ICONS: Record<string, string> = {
   omega_rocket: 'img/Mod_OmegaRocket_Icon.png',
   suspend: 'img/Mod_TimeSlow_Icon.png',
   remote_bomb: 'img/Mod_RemoteBomb_Icon.png',
+  leap: 'img/Mod_Leap_Icon.png',
+};
+export const DRONE_MODULE_ICONS: Record<string, string> = {
+  repair: 'img/Mod_RepairDrone_Icon.png',
+  decoy: 'img/Mod_DecoyDrone_Icon.png',
+  rocket: 'img/Mod_AlphaRocket_Icon.png',
+  chain_ray: 'img/Mod_AlphaDrone_Icon.png',
+  laser_turret: 'img/Mod_TurretLaser_Icon.png',
+  drone_squad: 'img/Mod_DroneSquad_Icon.png',
+  delta_drones: 'img/Mod_DeltaDrone_Icon.png',
+  cerb_drone: 'img/Mod_CerbDrone_Icon.png',
 };
 
 export const COMBAT_MODULES: Record<string, {
@@ -261,8 +272,57 @@ export const COMBAT_MODULES: Record<string, {
   omega_rocket: { label: '奥米加火箭', range: 1000, recharge: 60 },
   suspend: { label: '放缓时间', range: 240, duration: 30, recharge: 60 },
   remote_bomb: { label: '远程炸弹', recharge: 60 },
+  leap: { label: '信仰之跃', range: 200, prep: 10, recharge: 60, damage: 25000 },
 };
 export const COMBAT_MODULE_KEYS = Object.keys(COMBAT_MODULES);
+
+export const DRONE_MODULES: Record<string, {
+  label: string;
+  recharge: number;
+  range: number;
+  hp: number;
+  speed: number;
+  lifetime: number;
+  weapon?: string;
+  dps?: number;
+  weaponRange?: number;
+  weaponInterval?: number;
+  minRange?: number;
+  missile?: { speed: number; hp: number; damage: number; blast: number };
+  count?: number;
+  taunt?: boolean;
+  cerb?: boolean;
+  setup?: number;
+}> = {
+  repair: { label: '维修无人机', recharge: 60, range: 1000, hp: 1000, speed: 200, lifetime: 40 },
+  decoy: { label: '诱饵无人机', recharge: 60, range: 1000, hp: 4000, speed: 200, lifetime: 40, taunt: true },
+  rocket: {
+    label: '火箭无人机', recharge: 60, range: 600, hp: 300, speed: 150, lifetime: 48,
+    weapon: 'drone_rocket', dps: 425, weaponRange: 600, weaponInterval: 12, minRange: 140,
+    missile: { speed: 100, hp: 500, damage: 5100, blast: 100 },
+  },
+  chain_ray: {
+    label: '链式射线无人机', recharge: 60, range: 1000, hp: 3000, speed: 350, lifetime: 180,
+    weapon: 'drone_chain_ray', dps: 800, weaponRange: 160, weaponInterval: 0.2,
+  },
+  laser_turret: {
+    label: '激光炮塔', recharge: 60, range: 1000, hp: 3800, speed: 0, lifetime: 30,
+    weapon: 'drone_laser', dps: 2400, weaponRange: 120, weaponInterval: 0.2, setup: 5,
+  },
+  drone_squad: {
+    label: '无人机小队', recharge: 60, range: 550, hp: 500, speed: 350, lifetime: 180,
+    weapon: 'drone_battery_squad', dps: 206, weaponRange: 120, weaponInterval: 0.5, count: 6,
+  },
+  delta_drones: {
+    label: '德尔塔无人机', recharge: 60, range: 1000, hp: 2000, speed: 350, lifetime: 180,
+    weapon: 'drone_battery_delta', dps: 400, weaponRange: 120, weaponInterval: 0.5, count: 2,
+  },
+  cerb_drone: {
+    label: '冥犬无人机', recharge: 60, range: 550, hp: 20000, speed: 110, lifetime: 120,
+    weapon: 'drone_battery_cerb', dps: 1500, weaponRange: 120, weaponInterval: 0.5, cerb: true,
+  },
+};
+export const DRONE_MODULE_KEYS = Object.keys(DRONE_MODULES);
 
 export const MATCH_SECONDS = 220;
 export const HEX_EDGE = 180;  // sector diameter 360 AU = 3 × weapon range 120
