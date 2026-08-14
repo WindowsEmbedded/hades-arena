@@ -10,11 +10,12 @@
     "start": "node scripts/start.mjs",
     "server": ".venv/bin/python3 server/main.py",
     "test:server": ".venv/bin/python3 -m unittest discover -s tests -v",
-    "dist:server": ".venv/bin/python3 -m PyInstaller packaging/hades-server.spec --distpath dist/server --workpath build/pyinstaller --noconfirm",
-    "dist:linux": "npm run build && electron-builder --linux AppImage",
-    "dist:win": "npm run build && electron-builder --win portable",
-    "dist:android": "node scripts/build-android.mjs",
-    "dist:server:win": "node scripts/build-server-win.mjs"
+    "dist:server": "npm run gen:icons && .venv/bin/python3 -m PyInstaller packaging/hades-server.spec --distpath dist/server --workpath build/pyinstaller --noconfirm",
+    "dist:linux": "npm run build && npm run gen:icons && electron-builder --linux AppImage",
+    "dist:win": "npm run build && npm run gen:icons && electron-builder --win portable",
+    "dist:android": "npm run gen:icons && node scripts/build-android.mjs",
+    "dist:server:win": "npm run gen:icons && node scripts/build-server-win.mjs",
+    "gen:icons": "node scripts/gen-icons.mjs"
   },
   "devDependencies": {
     "electron": "^43.4.0",

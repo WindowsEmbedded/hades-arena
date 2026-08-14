@@ -6,6 +6,5 @@ __pycache__/
 dist/
 HadesSpace/
 tmp/
-build/pyinstaller/
-build/pyinstaller-win/
-build/winpython/
+build/
+img/icon-*.png
