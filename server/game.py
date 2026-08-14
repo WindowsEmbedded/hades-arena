@@ -1427,10 +1427,14 @@ class Game:
         ship.parked_at = key
         ship.parked_slot = slot
         if ship.drone_type:
-            # drones spread horizontally, alternating sides
-            side = 1 if slot % 2 == 0 else -1
-            ship.x = ax + side * PARK_OFFSET_AU * (slot // 2 + 1)
-            ship.y = ay
+            if slot == 0:
+                # a lone drone sits exactly on its drop point
+                ship.x, ship.y = ax, ay
+            else:
+                # sharing the spot with the ship/other drones: spread horizontally
+                side = 1 if slot % 2 == 0 else -1
+                ship.x = ax + side * PARK_OFFSET_AU * ((slot + 1) // 2)
+                ship.y = ay
         else:
             ship.x = ax
             ship.y = ay - PARK_OFFSET_AU * (slot + 1)
