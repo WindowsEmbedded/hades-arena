@@ -2527,6 +2527,34 @@ class DroneModuleTest(unittest.TestCase):
             g.update()
         self.assertNotIn("d1", g.ships)
 
+    def test_battery_relocks_ship_after_drone_destroyed(self):
+        g = self.make_drone_game(["battery", "battery"], [(880.0, 0.0), (1000.0, 0.0)],
+                                 [["rocket"], []])
+        g.activate_drone("1", "rocket", 900.0, 0.0)
+        d = g.ships["d1"]
+        d.x, d.y = 920.0, 0.0  # nearest foe for the enemy battery (80 AU)
+        d.waypoints = []
+        for _ in range(round(3.0 / game.TICK_DT) + 10):
+            g.update()
+            if "d1" not in g.ships:
+                break
+        self.assertNotIn("d1", g.ships)
+        for _ in range(3):  # let the target validation clear the removed drone
+            g.update()
+        s2 = g.ships["2"]
+        self.assertIsNone(s2.target_id)
+        self.assertGreater(s2.switch_ticks, 0)
+        # after the 2s switch delay the battery re-locks and fires at the battleship
+        locked_at = None
+        for i in range(round(4.0 / game.TICK_DT) + 10):
+            g.update()
+            if s2.target_id == "1":
+                locked_at = i
+                break
+        self.assertIsNotNone(locked_at)
+        self.assertLessEqual(locked_at / game.TICK_RATE, 2.5)
+        self.assertLess(g.ships["1"].hp, 10000.0)
+
     def test_drone_parks_horizontally_next_to_ship(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
                                  [["repair"], []])

@@ -1295,11 +1295,11 @@ class Game:
         if ship.switch_ticks > 0:
             ship.switch_ticks -= 1
 
-        # validate current target
+        # validate current target (removed entities such as destroyed drones too)
         tgt = self.ships.get(ship.target_id) if ship.target_id else None
-        if tgt is not None and (not tgt.alive
-                                or _dist(ship.x, ship.y, tgt.x, tgt.y) > eff_range
-                                or _dist(ship.x, ship.y, tgt.x, tgt.y) < w.get("min_range", 0.0)):
+        if ship.target_id and (tgt is None or not tgt.alive
+                               or _dist(ship.x, ship.y, tgt.x, tgt.y) > eff_range
+                               or _dist(ship.x, ship.y, tgt.x, tgt.y) < w.get("min_range", 0.0)):
             ship.target_id = None
             if ship.weapon == "laser":
                 ship.laser_ramp = 0.0
