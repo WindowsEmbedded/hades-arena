@@ -7,3 +7,5 @@ dist/
 HadesSpace/
 tmp/
 build/pyinstaller/
+build/pyinstaller-win/
+build/winpython/
