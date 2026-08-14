@@ -329,6 +329,8 @@ export class GameScreen {
   private shieldStatusEl: HTMLSpanElement | null = null;
   private shieldSquareEl: HTMLDivElement | null = null;
   private weaponStatusEl: HTMLSpanElement | null = null;
+  private weaponDpsEl: HTMLSpanElement | null = null;
+  private vengeanceIndicator: HTMLCanvasElement | null = null;
   private chainIconImgEl: HTMLImageElement | null = null;
   private iconsKey = '';
   private inspected: { kind: 'ship'; id: string } | { kind: 'missile'; id: number } | null = null;
@@ -479,6 +481,9 @@ export class GameScreen {
       };
       img.src = CERBERUS_TYPES[key]?.sprite || '';
     };
+    const viImg = new Image();
+    viImg.src = 'img/vengeanceIndicator.png';
+    viImg.onload = () => { this.vengeanceIndicator = tintImage(viImg, '#FF3B4E'); };
     loadCerb('sentinel', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('guardian', 'img/Fighter_DrkNeb_Cerberus2.png');
     loadCerb('colossus', 'img/Fighter_DrkNeb_Cerberus2.png');
@@ -1104,6 +1109,7 @@ export class GameScreen {
     this.shieldSquareEl = null;
     this.weaponStatusEl = null;
     this.chainIconImgEl = null;
+    this.weaponDpsEl = null;
     this.moduleStatusEls = {};
     this.moduleSquares = {};
     if (!ship) {
@@ -1149,6 +1155,10 @@ export class GameScreen {
         }
       } else if (key === ship.weapon) {
         this.weaponStatusEl = st;
+        const dpsSpan = document.createElement('span');
+        dpsSpan.className = 'dps';
+        wrap.insertBefore(dpsSpan, sq);  // real-time DPS above the weapon icon
+        this.weaponDpsEl = dpsSpan;
         if (ship.weapon === 'chain_ray') {
           this.chainIconImgEl = img;
           const alt = ship.chainMode === 'support'
@@ -1326,6 +1336,7 @@ export class GameScreen {
       if (this.weaponStatusEl) this.weaponStatusEl.textContent = '';
       if (this.shieldStatusEl) this.shieldStatusEl.textContent = '';
       if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = '1';
+      if (this.weaponDpsEl) this.weaponDpsEl.textContent = '';
       return;
     }
     const ship = shown.ship;
@@ -1366,6 +1377,7 @@ export class GameScreen {
     }
     if (this.shieldStatusEl) this.shieldStatusEl.textContent = shield.text;
     if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(shield.dim);
+    if (this.weaponDpsEl) this.weaponDpsEl.textContent = `DPS ${Math.round(this.shipDps(ship))}`;
     for (const key of ship.combatModules || []) {
       const el = this.moduleStatusEls[key];
       if (el) el.textContent = this.moduleStatusText(ship, key);
@@ -1428,6 +1440,7 @@ export class GameScreen {
     this.drawStormOrbits();
     this.drawShieldAuras();
     this.drawRanges();
+    this.drawModuleAuras();
     this.drawWaypoints();
     this.drawPendingRoutes();
     this.drawTeleportRoutes();
@@ -1870,6 +1883,66 @@ export class GameScreen {
     row.appendChild(k);
     row.appendChild(v);
     panel.appendChild(row);
+  }
+
+  private drawModuleAuras(): void {
+    const ctx = this.ctx;
+    const scale = this.transform.scale;
+    for (const rs of this.ships.values()) {
+      if (!rs.alive) continue;
+      const x = this.toScreenX(rs.cx);
+      const y = this.toScreenY(rs.cy);
+      const own = rs.id === this.myShipId;
+      // amplifier: magenta circle over the effect range while active
+      if (rs.amplifierTicks > 0) {
+        const r = (COMBAT_MODULES.amplifier.range || 130) * scale;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255,0,255,0.08)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,0,255,0.45)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
+      // barrier: blue circle + edge (own blue / enemy red) while active
+      if (rs.barrierTicks > 0) {
+        const r = (COMBAT_MODULES.barrier.range || 220) * scale;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(77,163,255,0.08)';
+        ctx.fill();
+        ctx.strokeStyle = own ? 'rgba(77,163,255,0.8)' : 'rgba(255,96,142,0.8)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      // destiny / vengeance prep: red-tinted indicator sweeping from the top
+      if (this.vengeanceIndicator) {
+        let prepRange = 0;
+        let total = 0;
+        let elapsed = 0;
+        if (rs.destinyPhase === 'prep') {
+          prepRange = COMBAT_MODULES.destiny.range || 100;
+          total = COMBAT_MODULES.destiny.prep || 3;
+          elapsed = total - rs.destinyTicks;
+        } else if (rs.vengeancePhase === 'prep') {
+          prepRange = COMBAT_MODULES.vengeance.range || 300;
+          total = COMBAT_MODULES.vengeance.prep || 10;
+          elapsed = total - rs.vengeanceTicks;
+        }
+        if (prepRange > 0) {
+          const progress = Math.max(0, Math.min(1, total > 0 ? elapsed / total : 0));
+          const rad = prepRange * scale;
+          ctx.save();
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.arc(x, y, rad, -Math.PI / 2, -Math.PI / 2 + progress * Math.PI * 2);
+          ctx.closePath();
+          ctx.clip();
+          ctx.drawImage(this.vengeanceIndicator, x - rad, y - rad, rad * 2, rad * 2);
+          ctx.restore();
+        }
+      }
+    }
   }
 
   private drawWaypoints(): void {
