@@ -265,7 +265,7 @@ DRONE_MODULES: Dict[str, Dict[str, Any]] = {
         "drone": {"hp": 300.0, "speed": 150.0, "lifetime": 48.0},
         "weapon": "drone_rocket", "sprite": "rocket",
     },
-    "chain_ray": {
+    "chain_ray_turret": {
         "label": "链式射线无人机",
         "recharge": 60.0, "range": 1000.0,
         "drone": {"hp": 3000.0, "speed": 350.0, "lifetime": 180.0},

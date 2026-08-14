@@ -244,7 +244,7 @@ export const DRONE_MODULE_ICONS: Record<string, string> = {
   repair: 'img/Mod_RepairDrone_Icon.png',
   decoy: 'img/Mod_DecoyDrone_Icon.png',
   rocket: 'img/Mod_AlphaRocket_Icon.png',
-  chain_ray: 'img/Mod_AlphaDrone_Icon.png',
+  chain_ray_turret: 'img/Mod_AlphaDrone_Icon.png',
   laser_turret: 'img/Mod_TurretLaser_Icon.png',
   drone_squad: 'img/Mod_DroneSquad_Icon.png',
   delta_drones: 'img/Mod_DeltaDrone_Icon.png',
@@ -307,7 +307,7 @@ export const DRONE_MODULES: Record<string, {
     weapon: 'drone_rocket', dps: 425, weaponRange: 600, weaponInterval: 12, minRange: 140,
     missile: { speed: 100, hp: 500, damage: 5100, blast: 100 },
   },
-  chain_ray: {
+  chain_ray_turret: {
     label: '链式射线无人机', recharge: 60, range: 1000, hp: 3000, speed: 350, lifetime: 180,
     weapon: 'drone_chain_ray', dps: 800, weaponRange: 160, weaponInterval: 0.2,
   },

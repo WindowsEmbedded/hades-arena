@@ -2375,9 +2375,9 @@ class DroneModuleTest(unittest.TestCase):
 
     def test_chain_ray_drone_beam_damage(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
-                                 [["chain_ray"], []])
+                                 [["chain_ray_turret"], []])
         g.ships["2"].emp_ticks = 9999  # can't retaliate
-        g.activate_drone("1", "chain_ray", 640.0, 0.0)
+        g.activate_drone("1", "chain_ray_turret", 640.0, 0.0)
         hp0 = g.ships["2"].hp
         for _ in range(round(6.0 / game.TICK_DT) + 10):
             g.update()
