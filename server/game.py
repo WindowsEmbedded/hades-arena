@@ -893,7 +893,8 @@ class Game:
                 ship.vengeance_cd_ticks -= 1
                 if ship.vengeance_cd_ticks <= 0 and ship.vengeance_phase == "cooldown":
                     ship.vengeance_phase = "idle"
-            if (ship.vengeance_phase == "idle"
+            if ("vengeance" in ship.combat_modules
+                    and ship.vengeance_phase == "idle"
                     and ship.hp < COMBAT_MODULES["vengeance"]["threshold"]):
                 ship.vengeance_phase = "prep"
                 ship.vengeance_ticks = round(COMBAT_MODULES["vengeance"]["prep"] / TICK_DT)

@@ -2091,7 +2091,8 @@ class AdvancedCombatModuleTest(unittest.TestCase):
         self.assertEqual(a.destiny_phase, "cooldown")
         self.assertLessEqual(b.hp, 10000.0 - 15200.0 + 0.01)  # took the blast
         self.assertIsNotNone(a.parked_at)
-        self.assertIn(g._sector_of(a.x, a.y), g._adjacent_sectors(0, 0))
+        bx, by = a.parked_at
+        self.assertIn(g._sector_of(bx, by), g._adjacent_sectors(0, 0))
 
     def test_destiny_requires_enemy_and_belts(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (400.0, 0.0)],
@@ -2133,6 +2134,19 @@ class AdvancedCombatModuleTest(unittest.TestCase):
         g.activate_module("1", "barrier")
         g._land_at(c, 50.0, 0.0)  # enemy lands inside the barrier
         self.assertAlmostEqual(c.hp, 10000.0 - 14000.0, places=1)
+
+    def test_vengeance_only_for_equipped_ships(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (100.0, 0.0), (200.0, 0.0)],
+                                  [["vengeance"], [], []])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        a.hp = 1500.0  # equipped and low HP -> triggers
+        b.hp = 1500.0  # low HP but no vengeance equipped
+        c.hp = 1500.0  # low HP but no vengeance equipped
+        g.update()
+        self.assertEqual(a.vengeance_phase, "prep")  # equipped ship triggers
+        self.assertEqual(b.vengeance_phase, "idle")  # others do not
+        self.assertEqual(c.vengeance_phase, "idle")
 
     def test_vengeance_auto_trigger(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (200.0, 0.0)],
