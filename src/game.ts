@@ -340,7 +340,7 @@ export class GameScreen {
   private rangeToggle = false;
   private fitScale = 1;
   private pointers = new Map<number, { x: number; y: number }>();
-  private pinchStart: { dist: number; mx: number; my: number } | null = null;
+  private pinchStart: { dist: number; sx: number; sy: number; wx: number; wy: number; scale: number } | null = null;
   private camTargetScale = 1;
   private camAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
   private dragging = false;
@@ -710,11 +710,10 @@ export class GameScreen {
         this.pressPos = null;
         const pts = [...this.pointers.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
-        this.pinchStart = {
-          dist,
-          mx: (pts[0].x + pts[1].x) / 2,
-          my: (pts[0].y + pts[1].y) / 2,
-        };
+        const sx = (pts[0].x + pts[1].x) / 2;
+        const sy = (pts[0].y + pts[1].y) / 2;
+        const [wx, wy] = this.toWorld(sx, sy);
+        this.pinchStart = { dist, sx, sy, wx, wy, scale: this.transform.scale };
         return;
       }
       this.pressPos = { x: e.clientX, y: e.clientY };
@@ -810,15 +809,21 @@ export class GameScreen {
       const p = this.pointers.get(e.pointerId);
       if (p) { p.x = e.clientX; p.y = e.clientY; }
       if (this.pinchStart && this.pointers.size >= 2) {
+        const start = this.pinchStart;
         const pts = [...this.pointers.values()];
         const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
         const mx = (pts[0].x + pts[1].x) / 2;
         const my = (pts[0].y + pts[1].y) / 2;
         const rect = this.canvas.getBoundingClientRect();
-        this.applyZoom(dist / this.pinchStart.dist, mx - rect.left, my - rect.top);
-        this.pinchStart.dist = dist;
-        this.pinchStart.mx = mx;
-        this.pinchStart.my = my;
+        // boosted sensitivity (5x) so small finger moves zoom further
+        const factor = Math.pow(dist / start.dist, 5);
+        const minS = this.fitScale * 0.4;
+        const maxS = this.fitScale * 24;
+        const ns = Math.max(minS, Math.min(maxS, start.scale * factor));
+        this.camTargetScale = ns;
+        // keep the world anchor captured at gesture start under the current
+        // midpoint: zoom pivots on it while the view pans with the fingers
+        this.camAnchor = { sx: mx - rect.left, sy: my - rect.top, wx: start.wx, wy: start.wy };
         return;
       }
       if (this.panning && this.panStart) {
