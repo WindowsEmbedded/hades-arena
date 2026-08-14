@@ -912,7 +912,7 @@ class CircleTest(unittest.TestCase):
             radii = [math.hypot(x, y) for x, y in pts]
             self.assertAlmostEqual(radii[0], radii[1], delta=0.5)
             self.assertAlmostEqual(radii[1], radii[2], delta=0.5)
-            # exactly the 10th shrink removes the parked ships: outside 80 AU,
+            # exactly the 10th shrink removes the parked ships: outside 60 AU,
             # but still inside the 9th circle
             for b in center_belts:
                 d = math.hypot(b["x"], b["y"])
@@ -920,7 +920,11 @@ class CircleTest(unittest.TestCase):
                 self.assertLessEqual(d + game.PARK_OFFSET_AU, ninth_radius + 0.5)
 
     def test_11th_shrink_removes_everything(self):
-        g = make_game(["battery", "battery"], positions=[(80.0, 0.0), (-80.0, 0.0)])
+        g = make_game(["battery", "battery"], positions=[(0.0, 40.0), (0.0, -40.0)])
+        # ships inside the 10th circle (60 AU) fight each other, so give them huge
+        # HP to survive until the 11th shrink removes all remaining area
+        for s in g.ships.values():
+            s.hp = 1e9
         for _ in range(4500):  # 225s
             if g.over:
                 break
@@ -945,7 +949,7 @@ class CircleTest(unittest.TestCase):
                     g.circle_radius + 1e-6,
                 )
 
-    def test_circle_reaches_80_by_end(self):
+    def test_circle_reaches_min_radius_by_end(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 80.0), (0.0, -80.0)])
         for _ in range(4000):  # 200s: 10 shrinks
             if g.over:

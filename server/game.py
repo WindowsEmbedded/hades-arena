@@ -26,12 +26,12 @@ MATCH_SECONDS = 220.0      # Blue Star Lifetime
 # shrinking circle (toxic zone)
 CIRCLE_CENTER = (0.0, 0.0)
 CIRCLE_SHRINK_INTERVAL = 20.0
-CIRCLE_MIN_RADIUS = 80.0   # 10th shrink lands exactly on 80 AU
+CIRCLE_MIN_RADIUS = 60.0   # 10th shrink lands exactly on 60 AU
 # center-sector belts: 3 belts on an equilateral triangle around the center;
-# parked ships (35 AU below) must be outside the 10th circle (80 AU) yet still
+# parked ships (35 AU below) must be outside the 10th circle (60 AU) yet still
 # inside the 9th circle, so exactly the 10th shrink removes them
-CENTER_BELT_MIN_DIST = 120.0
-CENTER_BELT_MAX_DIST = 146.0
+CENTER_BELT_MIN_DIST = 105.0
+CENTER_BELT_MAX_DIST = 126.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
@@ -290,7 +290,7 @@ def _map_radius() -> float:
     return mx
 
 
-# initial circle hugs the outermost sectors; 10 shrinks by t=200s reach 80 AU
+# initial circle hugs the outermost sectors; 10 shrinks by t=200s reach 60 AU
 CIRCLE_RADIUS_0 = round(_map_radius(), 1)
 CIRCLE_SHRINK_AMOUNT = (CIRCLE_RADIUS_0 - CIRCLE_MIN_RADIUS) / 10.0
 
@@ -1920,7 +1920,7 @@ class Game:
     def _apply_circle(self) -> None:
         """Shrink the circle when due; kill ships and hide belts outside it.
 
-        Shrinks 1-10 reduce by CIRCLE_SHRINK_AMOUNT (10th lands exactly on 80 AU);
+        Shrinks 1-10 reduce by CIRCLE_SHRINK_AMOUNT (10th lands exactly on 60 AU);
         the 11th shrink removes all remaining area (radius 0).
         """
         while self.elapsed >= self.circle_next_shrink_at and self.circle_shrinks_done < 11:
@@ -1931,7 +1931,7 @@ class Game:
                 continue
             self.circle_radius = self.circle_next_radius
             if self.circle_shrinks_done == 10:
-                self.circle_radius = CIRCLE_MIN_RADIUS  # exactly 80 AU
+                self.circle_radius = CIRCLE_MIN_RADIUS  # exactly 60 AU
                 self.circle_next_radius = 0.0
             else:
                 self.circle_next_radius = max(CIRCLE_MIN_RADIUS, self.circle_next_radius - CIRCLE_SHRINK_AMOUNT)
