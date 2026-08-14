@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Linux 服务端 ELF | `npm run dist:server` | `dist/server/hades-arena-server` | PyInstaller 单文件，自带网页前端 + WebSocket |
 | Linux 桌面客户端 | `npm run dist:linux` | `dist/desktop/Hades Arena-*.AppImage` | Electron AppImage（ELF 可执行） |
-| Windows 服务端 .exe | `npm run dist:server`（在 Windows 上） | `dist/server/hades-arena-server.exe` | PyInstaller 不跨平台，需在 Windows 上执行 |
+| Windows 服务端 .exe | `npm run dist:server:win` | `dist/server/hades-arena-server.exe` | wine 交叉构建：自动下载 Windows 嵌入式 Python + PyInstaller 并打包，Linux 上即可产出 |
 | Windows 桌面客户端 .exe | `npm run dist:win`（在 Windows 上） | `dist/desktop/Hades Arena-*-portable.exe` | electron-builder 打 portable；Linux 上构建需要 wine |
 | Android APK | `npm run dist:android` | `android/app/build/outputs/apk/debug/app-debug.apk` | 需要 JDK 17+ 与 Android SDK（Android Studio） |
 
@@ -18,7 +18,8 @@
   .venv/bin/python3 -m pip install pyinstaller
   ```
 - Linux 服务端 ELF 可直接构建（PyInstaller 在本机运行即可，产物依赖 Python 版本对应的 glibc）。
-- Windows 两个产物都建议在 **Windows 机器**上构建（`npm install` 后执行相应命令）；在 Linux 上交叉构建 Windows 需要 wine，且 GitHub 下载容易超时。
+- Windows **服务端 exe** 可用 `npm run dist:server:win` 在 Linux 上通过 wine 直接产出（首次会自动下载 Windows 嵌入式 Python 并安装 PyInstaller；如已有 wine 下的 Python，可设 `WINPY_EXE` 指向它）。
+- Windows **桌面客户端 exe**（`npm run dist:win`）仍是 electron-builder 打 portable，建议在 Windows 机器上执行（Linux 交叉构建需要 wine + 稳定网络）。
 - Android APK 需要 Android Studio（JDK 17+、Android SDK）。脚本会自动安装 Capacitor 依赖、生成 `android/` 工程并执行 `gradlew assembleDebug`。若需发布正式包可改用 `assembleRelease` 并配置签名。
 - Android 真机连接局域网服务器时，`android/app/src/main/AndroidManifest.xml` 的 `<application>` 需加 `android:usesCleartextTraffic="true"`（默认禁止明文 ws://）。
 
