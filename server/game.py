@@ -192,6 +192,17 @@ COMBAT_MODULES: Dict[str, Dict[str, Any]] = {
     "destiny":   {"label": "命中注定", "range": 100.0, "prep": 3.0, "recharge": 60.0, "damage": 15200.0},
     "barrier":   {"label": "屏障", "range": 220.0, "duration": 27.0, "recharge": 60.0, "teleport_damage": 14000.0},
     "vengeance": {"label": "报仇雪恨", "range": 300.0, "prep": 10.0, "recharge": 60.0, "threshold": 2000.0, "damage": 18988.0},
+    "bond":        {"label": "捆绑", "range": 280.0, "duration": 26.0, "recharge": 60.0},
+    "delta_rocket": {"label": "德尔塔火箭", "recharge": 60.0,
+                     "rocket": {"speed": 35.0, "hp": 320.0, "damage": 10000.0, "blast": 90.0}},
+    "omega_rocket": {"label": "奥米加火箭", "range": 1000.0, "recharge": 60.0,
+                     "rocket": {"speed": 15.0, "hp": 2900.0, "damage": 22000.0, "blast": 120.0,
+                                "suppression_damage": 6000.0, "suppression_blast": 60.0}},
+    "suspend":     {"label": "放缓时间", "range": 240.0, "duration": 30.0, "recharge": 60.0,
+                    "slow_factor": 0.38, "dmg_factor": 0.32},
+    "remote_bomb": {"label": "远程炸弹", "recharge": 60.0, "trigger": 15.0,
+                    "bomb": {"hp": 7100.0, "damage": 34000.0, "blast": 120.0,
+                             "suppression_damage": 7500.0, "suppression_blast": 80.0}},
 }
 COMBAT_MODULE_KEYS = tuple(COMBAT_MODULES.keys())
 
@@ -428,6 +439,18 @@ class Ship:
     vengeance_phase: str = "idle"  # idle | prep | cooldown
     vengeance_ticks: int = 0
     vengeance_cd_ticks: int = 0
+    bond_phase: str = "ready"  # ready | picking | active | cooldown
+    bond_target_id: Optional[str] = None
+    bond_ticks: int = 0
+    bond_cd_ticks: int = 0
+    bond_offset: Tuple[float, float] = (0.0, 0.0)
+    rocket_phase: str = "ready"  # ready | aiming
+    rocket_module: str = ""
+    delta_cd_ticks: int = 0
+    omega_cd_ticks: int = 0
+    suspend_ticks: int = 0
+    suspend_cd_ticks: int = 0
+    bomb_cd_ticks: int = 0
 
 
 @dataclass
@@ -447,6 +470,8 @@ class Missile:
     suppression_damage: float = 0.0
     suppression_blast: float = 0.0
     emp_ticks: int = 0
+    is_bomb: bool = False
+    bomb_trigger_ticks: int = 0
 
 
 class Game:
@@ -902,6 +927,35 @@ class Game:
                 ship.vengeance_ticks -= 1
                 if ship.vengeance_ticks <= 0:
                     self._do_vengeance(ship)
+            if ship.bond_cd_ticks > 0:
+                ship.bond_cd_ticks -= 1
+                if ship.bond_cd_ticks <= 0 and ship.bond_phase == "cooldown":
+                    ship.bond_phase = "ready"
+            if ship.bond_phase == "active":
+                ship.bond_ticks -= 1
+                if ship.bond_ticks <= 0:
+                    ship.bond_phase = "cooldown"
+                    ship.bond_target_id = None
+                else:
+                    tgt = self.ships.get(ship.bond_target_id) if ship.bond_target_id else None
+                    if tgt is None or not tgt.alive:
+                        ship.bond_phase = "cooldown"
+                        ship.bond_target_id = None
+                    else:
+                        tgt.x = ship.x + ship.bond_offset[0]
+                        tgt.y = ship.y + ship.bond_offset[1]
+                        tgt.speed = 0.0
+                        tgt.waypoints = []
+            if ship.suspend_ticks > 0:
+                ship.suspend_ticks -= 1
+            if ship.suspend_cd_ticks > 0:
+                ship.suspend_cd_ticks -= 1
+            if ship.delta_cd_ticks > 0:
+                ship.delta_cd_ticks -= 1
+            if ship.omega_cd_ticks > 0:
+                ship.omega_cd_ticks -= 1
+            if ship.bomb_cd_ticks > 0:
+                ship.bomb_cd_ticks -= 1
             self._recompute_damage_mult(ship)
 
     def _recompute_damage_mult(self, ship: Ship) -> None:
@@ -911,7 +965,23 @@ class Game:
         if ship.fortify_ticks > 0:
             mult *= 1.0 + COMBAT_MODULES["fortify"]["dps_boost_pct"] / 100.0
         mult *= self._amplifier_mult(ship)
+        mult *= self._suspend_dmg_factor(ship)
         ship.damage_mult = mult
+
+    def _suspend_factors(self, ship: Ship) -> Tuple[float, float]:
+        """(speed factor, damage factor) from the strongest enemy suspend covering the ship."""
+        cfg = COMBAT_MODULES["suspend"]
+        for s in self.ships.values():
+            if (s.alive and s.suspend_ticks > 0 and s.team != ship.team
+                    and _dist(s.x, s.y, ship.x, ship.y) <= cfg["range"]):
+                return cfg["slow_factor"], cfg["dmg_factor"]
+        return 1.0, 1.0
+
+    def _suspend_slow(self, ship: Ship) -> float:
+        return self._suspend_factors(ship)[0]
+
+    def _suspend_dmg_factor(self, ship: Ship) -> float:
+        return self._suspend_factors(ship)[1]
 
     def _amplifier_mult(self, ship: Ship) -> float:
         """Highest active amplifier covering this ship (affects every team)."""
@@ -933,16 +1003,26 @@ class Game:
         self.events.append({"kind": "teleport", "from": ship.id, "x": tx, "y": ty})
         self._land_at(ship, tx, ty)
 
-    def _barrier_covers(self, x: float, y: float, team: int) -> bool:
+    def _barrier_covers(self, x: float, y: float, team: int,
+                        exclude_id: Optional[str] = None) -> bool:
         b = COMBAT_MODULES["barrier"]
         for s in self.ships.values():
+            if s.id == exclude_id:
+                continue
             if (s.alive and s.barrier_ticks > 0 and s.team != team
                     and _dist(s.x, s.y, x, y) <= b["range"]):
                 return True
         return False
 
     def _inside_enemy_barrier(self, ship: Ship) -> bool:
-        return self._barrier_covers(ship.x, ship.y, ship.team)
+        return self._barrier_covers(ship.x, ship.y, ship.team,
+                                    exclude_id=ship.bond_target_id if ship.bond_phase == "active" else None)
+
+    def _is_bond_target(self, ship: Ship) -> bool:
+        for s in self.ships.values():
+            if s.alive and s.bond_phase == "active" and s.bond_target_id == ship.id:
+                return True
+        return False
 
     def _missile_inside_enemy_barrier(self, ms: Missile) -> bool:
         mteam = self._missile_team(ms)
@@ -951,11 +1031,13 @@ class Game:
         return self._barrier_covers(ms.x, ms.y, mteam)
 
     def _land_at(self, ship: Ship, x: float, y: float) -> None:
-        """Jump/teleport to a belt position, then park; barrier/vengeance hooks."""
+        """Jump/teleport to a belt position, then park; barrier/vengeance/bond hooks."""
+        self._break_bonds(ship)
         ship.x, ship.y = x, y
         ship.waypoints = []
         ship.speed = 0.0
-        if self._barrier_covers(x, y, ship.team):
+        if self._barrier_covers(x, y, ship.team,
+                                exclude_id=ship.bond_target_id if ship.bond_phase == "active" else None):
             self._apply_damage(ship, COMBAT_MODULES["barrier"]["teleport_damage"])
         self._park_ship(ship, x, y)
         ship.heading = math.pi / 4.0
@@ -963,14 +1045,21 @@ class Game:
         ship.vengeance_phase = "idle"
         ship.vengeance_ticks = 0
 
+    def _break_bonds(self, ship: Ship) -> None:
+        """Any jump/teleport breaks bonds where this ship is owner or target."""
+        for s in self.ships.values():
+            if s.bond_phase == "active" and (s.bond_target_id == ship.id or s.id == ship.id):
+                s.bond_phase = "cooldown"
+                s.bond_target_id = None
+
     def _move(self, ship: Ship, dt: float) -> None:
         if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
                 or ship.teleport_phase == "prep" or ship.destiny_phase == "prep"
-                or self._inside_enemy_barrier(ship)):
+                or self._inside_enemy_barrier(ship) or self._is_bond_target(ship)):
             ship.speed = 0.0
             if ship.teleport_phase == "prep":
                 ship.heading = math.pi / 4.0  # rest orientation while charging
-            return  # disabled/immobilized/charging or inside an enemy barrier
+            return  # disabled/immobilized/charging/inside barrier or bonded
         if ship.waypoints:
             tx, ty = ship.waypoints[0]
             dx, dy = tx - ship.x, ty - ship.y
@@ -989,7 +1078,8 @@ class Game:
             if d <= braking:
                 ship.speed = max(0.0, ship.speed - ACCEL * dt)
             else:
-                ship.speed = min(MAX_SPEED * ship.speed_mult, ship.speed + ACCEL * dt)
+                ship.speed = min(MAX_SPEED * ship.speed_mult * self._suspend_slow(ship),
+                                 ship.speed + ACCEL * dt)
             ship.heading = math.atan2(dy, dx)
             move = ship.speed * dt
             ship.x += math.cos(ship.heading) * move
@@ -1396,7 +1486,11 @@ class Game:
                 ms.emp_ticks -= 1
                 remaining.append(ms)
                 continue
-            if self._missile_inside_enemy_barrier(ms):
+            if ms.is_bomb:
+                if self._update_bomb(ms):
+                    remaining.append(ms)
+                continue
+            if ms.weapon != "delta_rocket" and self._missile_inside_enemy_barrier(ms):
                 remaining.append(ms)
                 continue
             dx, dy = ms.dest_x - ms.x, ms.dest_y - ms.y
@@ -1410,6 +1504,22 @@ class Game:
                 ms.y += dy / d * step
                 remaining.append(ms)
         self.missiles = remaining
+
+    def _update_bomb(self, ms: Missile) -> bool:
+        """Stationary remote bomb: arms when an enemy enters its blast range, then explodes."""
+        if ms.bomb_trigger_ticks == 0:
+            team = self._missile_team(ms)
+            for s in self.ships.values():
+                if (s.alive and team is not None and s.team != team
+                        and _dist(s.x, s.y, ms.x, ms.y) <= ms.blast):
+                    ms.bomb_trigger_ticks = round(COMBAT_MODULES["remote_bomb"]["trigger"] / TICK_DT)
+                    break
+            return True
+        ms.bomb_trigger_ticks -= 1
+        if ms.bomb_trigger_ticks <= 0:
+            self._explode_missile(ms)  # full area damage
+            return False
+        return True
 
     def _explode_missile(self, ms: Missile) -> None:
         self.events.append({"kind": "missile_hit", "x": ms.dest_x, "y": ms.dest_y,
@@ -1550,6 +1660,36 @@ class Game:
             ship.barrier_cd_ticks = round(cfg["recharge"] / TICK_DT)
             ship.barrier_ticks = round(cfg["duration"] / TICK_DT)
             return True
+        if module == "bond":
+            if ship.bond_phase != "ready":
+                return False
+            ship.bond_phase = "picking"
+            ship.bond_target_id = None
+            return True
+        if module == "delta_rocket":
+            if ship.delta_cd_ticks > 0 or ship.rocket_phase == "aiming":
+                return False
+            ship.rocket_phase = "aiming"
+            ship.rocket_module = "delta_rocket"
+            return True
+        if module == "omega_rocket":
+            if ship.omega_cd_ticks > 0 or ship.rocket_phase == "aiming":
+                return False
+            ship.rocket_phase = "aiming"
+            ship.rocket_module = "omega_rocket"
+            return True
+        if module == "suspend":
+            if ship.suspend_cd_ticks > 0:
+                return False
+            ship.suspend_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.suspend_ticks = round(cfg["duration"] / TICK_DT)
+            return True
+        if module == "remote_bomb":
+            if ship.bomb_cd_ticks > 0:
+                return False
+            ship.bomb_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            self._place_bomb(ship)
+            return True
         if module == "destiny":
             if ship.destiny_phase != "ready":
                 return False
@@ -1604,6 +1744,90 @@ class Game:
         for f in self.ships.values():
             if f.alive and f.team != ship.team and _dist(ship.x, ship.y, f.x, f.y) <= cfg["range"]:
                 self._apply_damage(f, dmg)
+
+    def set_bond_target(self, ship_id: str, target_id: str) -> bool:
+        ship = self.ships.get(ship_id)
+        tgt = self.ships.get(target_id)
+        if ship is None or tgt is None or not ship.alive or not tgt.alive:
+            return False
+        if ship.bond_phase != "picking":
+            return False
+        if tgt.team == ship.team or _dist(ship.x, ship.y, tgt.x, tgt.y) > COMBAT_MODULES["bond"]["range"]:
+            return False
+        # using Bond on the original ship breaks that link (break-free)
+        if tgt.bond_phase == "active" and tgt.bond_target_id == ship.id:
+            tgt.bond_phase = "cooldown"
+            tgt.bond_target_id = None
+        ship.bond_phase = "active"
+        ship.bond_target_id = target_id
+        ship.bond_ticks = round(COMBAT_MODULES["bond"]["duration"] / TICK_DT)
+        ship.bond_cd_ticks = round(COMBAT_MODULES["bond"]["recharge"] / TICK_DT)
+        ship.bond_offset = (tgt.x - ship.x, tgt.y - ship.y)
+        return True
+
+    def cancel_bond(self, ship_id: str) -> bool:
+        ship = self.ships.get(ship_id)
+        if ship is None or ship.bond_phase != "picking":
+            return False
+        ship.bond_phase = "ready"
+        return True
+
+    def _launch_rocket(self, ship: Ship, module: str, x: float, y: float) -> None:
+        rcfg = COMBAT_MODULES[module]["rocket"]
+        self._missile_id += 1
+        self.missiles.append(Missile(
+            id=self._missile_id, from_id=ship.id,
+            x=ship.x, y=ship.y, dest_x=x, dest_y=y,
+            weapon=module,
+            speed=rcfg["speed"], damage=rcfg["damage"], blast=rcfg["blast"], hp=rcfg["hp"],
+            max_hp=rcfg["hp"],
+            suppression_damage=rcfg.get("suppression_damage", 0.0),
+            suppression_blast=rcfg.get("suppression_blast", 0.0),
+        ))
+        self.events.append({"kind": "missile_launch", "from": ship.id, "to": "", "weapon": module})
+
+    def _place_bomb(self, ship: Ship) -> None:
+        bcfg = COMBAT_MODULES["remote_bomb"]["bomb"]
+        self._missile_id += 1
+        self.missiles.append(Missile(
+            id=self._missile_id, from_id=ship.id,
+            x=ship.x, y=ship.y, dest_x=ship.x, dest_y=ship.y,
+            weapon="remote_bomb",
+            speed=0.0, damage=bcfg["damage"], blast=bcfg["blast"], hp=bcfg["hp"],
+            max_hp=bcfg["hp"],
+            suppression_damage=bcfg["suppression_damage"],
+            suppression_blast=bcfg["suppression_blast"],
+            is_bomb=True, bomb_trigger_ticks=0,
+        ))
+        self.events.append({"kind": "missile_launch", "from": ship.id, "to": "", "weapon": "remote_bomb"})
+
+    def set_rocket_target(self, ship_id: str, x: float, y: float) -> bool:
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.rocket_phase != "aiming":
+            return False
+        module = ship.rocket_module
+        if module not in ("delta_rocket", "omega_rocket"):
+            return False
+        if (module == "omega_rocket"
+                and _dist(ship.x, ship.y, x, y) > COMBAT_MODULES["omega_rocket"]["range"]):
+            return False
+        self._launch_rocket(ship, module, x, y)
+        cd = round(COMBAT_MODULES[module]["recharge"] / TICK_DT)
+        if module == "delta_rocket":
+            ship.delta_cd_ticks = cd
+        else:
+            ship.omega_cd_ticks = cd
+        ship.rocket_phase = "ready"
+        ship.rocket_module = ""
+        return True
+
+    def cancel_rocket(self, ship_id: str) -> bool:
+        ship = self.ships.get(ship_id)
+        if ship is None or ship.rocket_phase != "aiming":
+            return False
+        ship.rocket_phase = "ready"
+        ship.rocket_module = ""
+        return True
 
     def cancel_destiny(self, ship_id: str) -> bool:
         ship = self.ships.get(ship_id)
@@ -1812,6 +2036,17 @@ class Game:
                 "vengeance_phase": s.vengeance_phase,
                 "vengeance_ticks": round(s.vengeance_ticks * TICK_DT, 1),
                 "vengeance_cd": round(s.vengeance_cd_ticks * TICK_DT, 1),
+                "bond_phase": s.bond_phase,
+                "bond_target_id": s.bond_target_id,
+                "bond_ticks": round(s.bond_ticks * TICK_DT, 1),
+                "bond_cd": round(s.bond_cd_ticks * TICK_DT, 1),
+                "rocket_phase": s.rocket_phase,
+                "rocket_module": s.rocket_module,
+                "delta_cd": round(s.delta_cd_ticks * TICK_DT, 1),
+                "omega_cd": round(s.omega_cd_ticks * TICK_DT, 1),
+                "suspend_ticks": round(s.suspend_ticks * TICK_DT, 1),
+                "suspend_cd": round(s.suspend_cd_ticks * TICK_DT, 1),
+                "bomb_cd": round(s.bomb_cd_ticks * TICK_DT, 1),
                 "chain_mode": s.chain_mode,
                 "chain_links": s.chain_links,
                 "chain_linked_to": s.chain_linked_to,
@@ -1835,7 +2070,9 @@ class Game:
                  "dest_x": round(ms.dest_x, 1), "dest_y": round(ms.dest_y, 1),
                  "weapon": ms.weapon,
                  "hp": round(ms.hp, 1), "max_hp": ms.max_hp,
-                 "emp_ticks": ms.emp_ticks}
+                 "emp_ticks": ms.emp_ticks,
+                 "is_bomb": ms.is_bomb,
+                 "bomb_trigger_ticks": ms.bomb_trigger_ticks}
                 for ms in self.missiles
             ],
             "circle": {

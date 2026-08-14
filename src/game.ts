@@ -125,6 +125,17 @@ interface ShipSnap {
   vengeance_phase?: string;
   vengeance_ticks?: number;
   vengeance_cd?: number;
+  bond_phase?: string;
+  bond_target_id?: string | null;
+  bond_ticks?: number;
+  bond_cd?: number;
+  rocket_phase?: string;
+  rocket_module?: string;
+  delta_cd?: number;
+  omega_cd?: number;
+  suspend_ticks?: number;
+  suspend_cd?: number;
+  bomb_cd?: number;
 }
 
 interface ShotEvent {
@@ -150,6 +161,8 @@ interface MissileSnap {
   hp: number;
   max_hp: number;
   emp_ticks?: number;
+  is_bomb?: boolean;
+  bomb_trigger_ticks?: number;
 }
 
 interface Explosion {
@@ -258,6 +271,17 @@ interface RenderShip {
   vengeancePhase: string;
   vengeanceTicks: number;
   vengeanceCd: number;
+  bondPhase: string;
+  bondTargetId: string | null;
+  bondTicks: number;
+  bondCd: number;
+  rocketPhase: string;
+  rocketModule: string;
+  deltaCd: number;
+  omegaCd: number;
+  suspendTicks: number;
+  suspendCd: number;
+  bombCd: number;
 }
 
 interface Beam {
@@ -356,6 +380,14 @@ export class GameScreen {
   private rocketRed: HTMLCanvasElement | null = null;
   private dartCerb: HTMLCanvasElement | null = null;
   private rocketCerb: HTMLCanvasElement | null = null;
+  private deltaBlue: HTMLCanvasElement | null = null;
+  private deltaRed: HTMLCanvasElement | null = null;
+  private omegaBlue: HTMLCanvasElement | null = null;
+  private omegaRed: HTMLCanvasElement | null = null;
+  private bombBlue: HTMLCanvasElement | null = null;
+  private bombRed: HTMLCanvasElement | null = null;
+  private bondPicking = false;
+  private rocketAiming: string | null = null;
   private shieldSprite: HTMLCanvasElement | null = null;
   private blastRing: HTMLCanvasElement | null = null;
   private blastBase: HTMLCanvasElement | null = null;
@@ -481,6 +513,25 @@ export class GameScreen {
       };
       img.src = CERBERUS_TYPES[key]?.sprite || '';
     };
+    const proj = (name: string, blue: string, red: string, fb: string) => {
+      const img = new Image();
+      img.onload = () => {
+        (this as any)[blue] = tintImage(img, '#80D8FB');
+        (this as any)[red] = tintImage(img, '#FF608E');
+      };
+      img.onerror = () => {
+        const fbImg = new Image();
+        fbImg.onload = () => {
+          (this as any)[blue] = tintImage(fbImg, '#80D8FB');
+          (this as any)[red] = tintImage(fbImg, '#FF608E');
+        };
+        fbImg.src = fb;
+      };
+      img.src = name;
+    };
+    proj('img/DeltaRocket_DrkNeb.png', 'deltaBlue', 'deltaRed', 'img/BomberRocket.png');
+    proj('img/OmegaRocket_DrkNeb.png', 'omegaBlue', 'omegaRed', 'img/BomberRocket.png');
+    proj('img/RemoteBomb_DrkNeb.png', 'bombBlue', 'bombRed', 'img/BomberRocket.png');
     const viImg = new Image();
     viImg.src = 'img/vengeanceIndicator.png';
     viImg.onload = () => { this.vengeanceIndicator = tintImage(viImg, '#FF3B4E'); };
@@ -603,6 +654,37 @@ export class GameScreen {
       this.pressPos = { x: e.clientX, y: e.clientY };
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
+      if (this.bondPicking) {
+        let picked: RenderShip | null = null;
+        for (const rs of this.ships.values()) {
+          if (!rs.alive || rs.playerId === me?.playerId) continue;
+          const d = Math.hypot((wx - rs.cx) * this.transform.scale, (wy - rs.cy) * this.transform.scale);
+          if (d <= SPRITE_W_PX / 2 + 8) { picked = rs; break; }
+        }
+        if (picked && me) {
+          const dist = Math.hypot(picked.cx - me.cx, picked.cy - me.cy);
+          if (dist <= (COMBAT_MODULES.bond.range || 280)) {
+            this.send({ type: 'set_bond_target', target_id: picked.id });
+            this.bondPicking = false;
+            this.updateSelHint();
+            return;
+          }
+        }
+        return;
+      }
+      if (this.rocketAiming) {
+        const cfg = COMBAT_MODULES[this.rocketAiming];
+        if (cfg && me && me.alive) {
+          const range = cfg.range || Infinity;
+          if (Math.hypot(wx - me.cx, wy - me.cy) <= range) {
+            this.send({ type: 'set_rocket_target', x: wx, y: wy });
+            this.rocketAiming = null;
+            this.updateSelHint();
+            return;
+          }
+        }
+        return;
+      }
       if (this.teleportPicking) {
         const belt = this.nearestBelt(wx, wy);
         if (belt && me && me.alive) {
@@ -792,6 +874,24 @@ export class GameScreen {
       if (ship.vengeancePhase === 'cooldown') return `CD ${ship.vengeanceCd.toFixed(1)}s`;
       return '待命';
     }
+    if (key === 'bond') {
+      if (ship.bondPhase === 'active') return `链接 ${ship.bondTicks.toFixed(1)}s`;
+      if (ship.bondPhase === 'picking') return '选敌中';
+      if (ship.bondPhase === 'cooldown') return `CD ${ship.bondCd.toFixed(1)}s`;
+      return '可用';
+    }
+    if (key === 'delta_rocket' || key === 'omega_rocket') {
+      if (ship.rocketPhase === 'aiming' && ship.rocketModule === key) return '瞄准中';
+      const cd = key === 'delta_rocket' ? ship.deltaCd : ship.omegaCd;
+      return cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
+    }
+    if (key === 'suspend') {
+      if (ship.suspendTicks > 0) return `激活 ${ship.suspendTicks.toFixed(1)}s`;
+      return ship.suspendCd > 0 ? `CD ${ship.suspendCd.toFixed(1)}s` : '可用';
+    }
+    if (key === 'remote_bomb') {
+      return ship.bombCd > 0 ? `CD ${ship.bombCd.toFixed(1)}s` : '可用';
+    }
     return '';
   }
 
@@ -800,6 +900,24 @@ export class GameScreen {
     if (!me || !me.alive || me.teleportPhase !== 'ready') return;
     this.send({ type: 'activate_module', module: 'teleport' });
     this.teleportPicking = true;
+    this.updateSelHint();
+  }
+
+  private handleBondClick(): void {
+    const me = this.ships.get(this.myShipId);
+    if (!me || !me.alive || me.bondPhase !== 'ready') return;
+    this.send({ type: 'activate_module', module: 'bond' });
+    this.bondPicking = true;
+    this.updateSelHint();
+  }
+
+  private handleRocketClick(module: string): void {
+    const me = this.ships.get(this.myShipId);
+    if (!me || !me.alive || this.rocketAiming) return;
+    const cd = module === 'delta_rocket' ? me.deltaCd : me.omegaCd;
+    if (cd > 0) return;
+    this.send({ type: 'activate_module', module });
+    this.rocketAiming = module;
     this.updateSelHint();
   }
 
@@ -845,6 +963,18 @@ export class GameScreen {
   }
 
   private handleF3OrEsc(): void {
+    if (this.bondPicking) {
+      this.bondPicking = false;
+      this.send({ type: 'cancel_bond' });
+      this.updateSelHint();
+      return;
+    }
+    if (this.rocketAiming) {
+      this.rocketAiming = null;
+      this.send({ type: 'cancel_rocket' });
+      this.updateSelHint();
+      return;
+    }
     if (this.teleportPicking) {
       this.teleportPicking = false;
       this.send({ type: 'cancel_teleport' });
@@ -927,6 +1057,20 @@ export class GameScreen {
   }
 
   private updateSelHint(): void {
+    if (this.bondPicking) {
+      this.selHintEl.textContent = '请单击选择捆绑目标敌舰（ESC 取消）';
+      this.selHintEl.style.display = 'block';
+      this.confirmRowEl.style.display = 'none';
+      this.hintEl.style.display = 'none';
+      return;
+    }
+    if (this.rocketAiming) {
+      this.selHintEl.textContent = '请单击选择火箭落点（ESC 取消）';
+      this.selHintEl.style.display = 'block';
+      this.confirmRowEl.style.display = 'none';
+      this.hintEl.style.display = 'none';
+      return;
+    }
     if (this.teleportPicking) {
       this.selHintEl.textContent = '请单击选择传送目标小行星带（ESC 取消）';
       this.selHintEl.style.display = 'block';
@@ -1005,6 +1149,17 @@ export class GameScreen {
           vengeancePhase: s.vengeance_phase || 'idle',
           vengeanceTicks: s.vengeance_ticks || 0,
           vengeanceCd: s.vengeance_cd || 0,
+          bondPhase: s.bond_phase || 'ready',
+          bondTargetId: s.bond_target_id || null,
+          bondTicks: s.bond_ticks || 0,
+          bondCd: s.bond_cd || 0,
+          rocketPhase: s.rocket_phase || 'ready',
+          rocketModule: s.rocket_module || '',
+          deltaCd: s.delta_cd || 0,
+          omegaCd: s.omega_cd || 0,
+          suspendTicks: s.suspend_ticks || 0,
+          suspendCd: s.suspend_cd || 0,
+          bombCd: s.bomb_cd || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -1052,6 +1207,17 @@ export class GameScreen {
       rs.vengeancePhase = s.vengeance_phase || 'idle';
       rs.vengeanceTicks = s.vengeance_ticks || 0;
       rs.vengeanceCd = s.vengeance_cd || 0;
+      rs.bondPhase = s.bond_phase || 'ready';
+      rs.bondTargetId = s.bond_target_id || null;
+      rs.bondTicks = s.bond_ticks || 0;
+      rs.bondCd = s.bond_cd || 0;
+      rs.rocketPhase = s.rocket_phase || 'ready';
+      rs.rocketModule = s.rocket_module || '';
+      rs.deltaCd = s.delta_cd || 0;
+      rs.omegaCd = s.omega_cd || 0;
+      rs.suspendTicks = s.suspend_ticks || 0;
+      rs.suspendCd = s.suspend_cd || 0;
+      rs.bombCd = s.bomb_cd || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1150,6 +1316,8 @@ export class GameScreen {
           sq.classList.add('clickable');
           sq.addEventListener('click', () => {
             if (key === 'teleport') this.handleTeleportClick();
+            else if (key === 'bond') this.handleBondClick();
+            else if (key === 'delta_rocket' || key === 'omega_rocket') this.handleRocketClick(key);
             else this.send({ type: 'activate_module', module: key });
           });
         }
@@ -1915,6 +2083,31 @@ export class GameScreen {
         ctx.lineWidth = 2;
         ctx.stroke();
       }
+      // bond: link line between the owner and the dragged enemy
+      if (rs.bondPhase === 'active' && rs.bondTargetId) {
+        const tgt = this.ships.get(rs.bondTargetId);
+        if (tgt && tgt.alive) {
+          ctx.beginPath();
+          ctx.setLineDash([5, 4]);
+          ctx.moveTo(x, y);
+          ctx.lineTo(this.toScreenX(tgt.cx), this.toScreenY(tgt.cy));
+          ctx.strokeStyle = own ? '#80D8FB' : '#FF608E';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      // suspend: translucent area circle while active
+      if (rs.suspendTicks > 0) {
+        const r = (COMBAT_MODULES.suspend.range || 240) * scale;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(150,160,255,0.06)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(150,160,255,0.4)';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+      }
       // destiny / vengeance prep: red-tinted indicator sweeping from the top
       if (this.vengeanceIndicator) {
         let prepRange = 0;
@@ -1954,6 +2147,21 @@ export class GameScreen {
           ctx.drawImage(this.vengeanceIndicator, x - rad, y - rad, rad * 2, rad * 2);
           ctx.restore();
         }
+      }
+    }
+    // rocket aiming: show the range circle for the module being aimed
+    if (this.rocketAiming) {
+      const me = this.ships.get(this.myShipId);
+      const cfg = COMBAT_MODULES[this.rocketAiming];
+      if (me && me.alive && cfg && cfg.range) {
+        const r = cfg.range * scale;
+        ctx.beginPath();
+        ctx.arc(this.toScreenX(me.cx), this.toScreenY(me.cy), r, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(255,255,255,0.6)';
+        ctx.setLineDash([6, 6]);
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
   }
@@ -2431,7 +2639,13 @@ export class GameScreen {
       const isDart = ms.weapon === 'dart_launcher' || ms.weapon === 'storm_darts';
       const sprite = isDart
         ? (cerb ? this.dartCerb : own ? this.dartBlue : this.dartRed)
-        : (cerb ? this.rocketCerb : own ? this.rocketBlue : this.rocketRed);
+        : ms.weapon === 'delta_rocket'
+          ? (own ? this.deltaBlue : this.deltaRed)
+          : ms.weapon === 'omega_rocket'
+            ? (own ? this.omegaBlue : this.omegaRed)
+            : ms.weapon === 'remote_bomb'
+              ? (own ? this.bombBlue : this.bombRed)
+              : (cerb ? this.rocketCerb : own ? this.rocketBlue : this.rocketRed);
       const x = this.toScreenX(ms.x);
       const y = this.toScreenY(ms.y);
       const dx = this.toScreenX(ms.dest_x);

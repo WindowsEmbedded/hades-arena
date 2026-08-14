@@ -155,6 +155,19 @@ async def game_loop() -> None:
                     g.cancel_teleport(player.ship_id)
                 elif msg.get("type") == "cancel_destiny" and player.ship_id:
                     g.cancel_destiny(player.ship_id)
+                elif msg.get("type") == "set_bond_target" and player.ship_id:
+                    g.set_bond_target(player.ship_id, str(msg.get("target_id", "")))
+                elif msg.get("type") == "cancel_bond" and player.ship_id:
+                    g.cancel_bond(player.ship_id)
+                elif msg.get("type") == "set_rocket_target" and player.ship_id:
+                    try:
+                        g.set_rocket_target(player.ship_id,
+                                            float(msg.get("x", 0.0)),
+                                            float(msg.get("y", 0.0)))
+                    except (TypeError, ValueError):
+                        pass
+                elif msg.get("type") == "cancel_rocket" and player.ship_id:
+                    g.cancel_rocket(player.ship_id)
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players:
@@ -265,7 +278,8 @@ async def handler(ws) -> None:
                         await broadcast_lobby()
             elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",
-                           "cancel_destiny"):
+                           "cancel_destiny", "set_bond_target", "cancel_bond",
+                           "set_rocket_target", "cancel_rocket"):
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":
                     await room.queue.put((player, msg))

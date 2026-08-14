@@ -2186,5 +2186,128 @@ class AdvancedCombatModuleTest(unittest.TestCase):
         self.assertEqual(ship1["vengeance_phase"], "idle")
 
 
+class LatestCombatModuleTest(unittest.TestCase):
+    def make_module_game(self, weapons, positions, modules):
+        players = [
+            SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
+                            combat_modules=list(modules[i]))
+            for i in range(len(weapons))
+        ]
+        return game.Game(players, spawn_positions=positions)
+
+    def test_bond_drags_enemy(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        self.assertTrue(g.activate_module("1", "bond"))
+        self.assertEqual(a.bond_phase, "picking")
+        self.assertTrue(g.set_bond_target("1", "2"))
+        self.assertEqual(a.bond_phase, "active")
+        b.waypoints = [(300.0, 0.0)]
+        a.waypoints = [(50.0, 0.0)]
+        for _ in range(100):
+            g.update()
+        self.assertGreater(a.x, 0.0)  # the owner moved
+        self.assertAlmostEqual(b.x - a.x, 100.0, delta=2.0)  # offset preserved
+        self.assertAlmostEqual(b.y - a.y, 0.0, delta=2.0)
+
+    def test_bond_breaks_on_jump(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], ["teleport"]])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "bond")
+        g.set_bond_target("1", "2")
+        g.activate_module("2", "teleport")
+        g.set_teleport_target("2", 500.0, 0.0)
+        for _ in range(round(5.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.bond_phase, "cooldown")
+        self.assertIsNone(a.bond_target_id)
+
+    def test_delta_rocket_launch_and_blast(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 0.0)],
+                                  [["delta_rocket"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "delta_rocket")
+        self.assertEqual(a.rocket_phase, "aiming")
+        self.assertTrue(g.set_rocket_target("1", 300.0, 0.0))
+        ms = g.missiles[0]
+        self.assertEqual(ms.weapon, "delta_rocket")
+        self.assertEqual(ms.damage, 10000.0)
+        self.assertEqual(ms.hp, 320.0)
+        self.assertEqual(ms.speed, 35.0)
+        ms.x, ms.y = 300.0, 0.0
+        g._explode_missile(ms)
+        self.assertLessEqual(b.hp, 10000.0 - 10000.0 + 0.01)
+
+    def test_omega_rocket_range_and_suppression(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (200.0, 0.0)],
+                                  [["omega_rocket"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "omega_rocket")
+        self.assertFalse(g.set_rocket_target("1", 2000.0, 0.0))  # beyond 1000 AU
+        self.assertTrue(g.set_rocket_target("1", 200.0, 0.0))
+        ms = g.missiles[0]
+        self.assertEqual(ms.weapon, "omega_rocket")
+        self.assertEqual(ms.damage, 22000.0)
+        self.assertEqual(ms.hp, 2900.0)
+        ms.x, ms.y = 150.0, 0.0  # destroyed near b: suppression 6000 within 60 AU
+        g._destroy_missile(ms, a)
+        self.assertLessEqual(b.hp, 10000.0 - 6000.0 + 0.01)
+
+    def test_suspend_slows_and_reduces_damage(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["suspend"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "suspend")
+        g.update()
+        self.assertAlmostEqual(g._suspend_slow(b), 0.38)
+        self.assertAlmostEqual(b.damage_mult, 0.32)
+        b.x = 300.0  # out of range
+        g.update()
+        self.assertAlmostEqual(b.damage_mult, 1.0)
+
+    def test_remote_bomb_triggers_and_explodes(self):
+        g = self.make_module_game(["rocket_launcher", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["remote_bomb"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        a.shield = "alpha"
+        g.activate_shield("1")  # keep the owner alive; the launcher cannot hit b at 100 AU
+        g.activate_module("1", "remote_bomb")
+        self.assertEqual(len(g.missiles), 1)
+        ms = g.missiles[0]
+        self.assertTrue(ms.is_bomb)
+        self.assertEqual(ms.hp, 7100.0)
+        self.assertEqual(ms.damage, 34000.0)
+        for _ in range(round(15.0 / game.TICK_DT) + 2):
+            g.update()
+            if not g.missiles:
+                break
+        self.assertEqual(len(g.missiles), 0)
+        self.assertLessEqual(b.hp, 10000.0 - 34000.0 + 0.01)
+
+    def test_remote_bomb_destroyed_small_blast(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (60.0, 0.0)],
+                                  [["remote_bomb"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "remote_bomb")
+        ms = g.missiles[0]
+        g._destroy_missile(ms, a)
+        self.assertLessEqual(b.hp, 10000.0 - 7500.0 + 0.01)
+
+    def test_latest_module_snapshot(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["bond", "omega_rocket", "suspend", "remote_bomb"], []])
+        a = g.ships["1"]
+        g.activate_module("1", "suspend")
+        g.activate_module("1", "remote_bomb")
+        snap = g.snapshot()
+        ship1 = next(s for s in snap["ships"] if s["id"] == "1")
+        self.assertEqual(ship1["bond_phase"], "ready")
+        self.assertGreater(ship1["suspend_ticks"], 0)
+        self.assertGreater(ship1["bomb_cd"], 0)
+        self.assertTrue(any(m["is_bomb"] for m in snap["missiles"]))
+
+
 if __name__ == "__main__":
     unittest.main()

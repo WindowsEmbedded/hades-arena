@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery' | 'bomber_launcher' | 'phoenix_dual_laser' | 'storm_darts';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery' | 'bomber_launcher' | 'phoenix_dual_laser' | 'storm_darts' | 'delta_rocket' | 'omega_rocket' | 'remote_bomb';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -144,6 +144,23 @@ export const WEAPONS: Record<WeaponKey, {
     dps: 3840, range: 200, interval: 5, maxTargets: 16,
     missileSpeed: 25, missileDamage: 1200, blast: 100,
   },
+  delta_rocket: {
+    label: '德尔塔火箭', hidden: true,
+    range: 2000, interval: 60, maxTargets: 1,
+    missileSpeed: 35, missileDamage: 10000, blast: 90,
+  },
+  omega_rocket: {
+    label: '奥米加火箭', hidden: true,
+    range: 1000, interval: 60, maxTargets: 1,
+    missileSpeed: 15, missileDamage: 22000, blast: 120,
+    suppressionBlast: 60, suppressionDamage: 6000,
+  },
+  remote_bomb: {
+    label: '远程炸弹', hidden: true,
+    range: 0, interval: 60, maxTargets: 1,
+    missileSpeed: 0, missileDamage: 34000, blast: 120,
+    suppressionBlast: 80, suppressionDamage: 7500,
+  },
 };
 
 export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> = {
@@ -210,6 +227,11 @@ export const MODULE_ICONS: Record<string, string> = {
   destiny: 'img/Mod_Destiny_Icon.png',
   barrier: 'img/Mod_Barrier_Icon.png',
   vengeance: 'img/Mod_Vengeance_Icon.png',
+  bond: 'img/Mod_Bond_Icon.png',
+  delta_rocket: 'img/Mod_DeltaRocket_Icon.png',
+  omega_rocket: 'img/Mod_OmegaRocket_Icon.png',
+  suspend: 'img/Mod_TimeSlow_Icon.png',
+  remote_bomb: 'img/Mod_RemoteBomb_Icon.png',
 };
 
 export const COMBAT_MODULES: Record<string, {
@@ -223,6 +245,8 @@ export const COMBAT_MODULES: Record<string, {
   damage?: number;
   teleportDamage?: number;
   threshold?: number;
+  slowFactor?: number;
+  dmgFactor?: number;
 }> = {
   emp: { label: '电磁脉冲', range: 120, duration: 12.5, recharge: 60 },
   solitude: { label: '单枪匹马', dpsPct: 103 },
@@ -232,6 +256,11 @@ export const COMBAT_MODULES: Record<string, {
   destiny: { label: '命中注定', range: 100, prep: 3, recharge: 60, damage: 15200 },
   barrier: { label: '屏障', range: 220, duration: 27, recharge: 60, teleportDamage: 14000 },
   vengeance: { label: '报仇雪恨', range: 300, prep: 10, recharge: 60, threshold: 2000, damage: 18988 },
+  bond: { label: '捆绑', range: 280, duration: 26, recharge: 60 },
+  delta_rocket: { label: '德尔塔火箭', recharge: 60 },
+  omega_rocket: { label: '奥米加火箭', range: 1000, recharge: 60 },
+  suspend: { label: '放缓时间', range: 240, duration: 30, recharge: 60 },
+  remote_bomb: { label: '远程炸弹', recharge: 60 },
 };
 export const COMBAT_MODULE_KEYS = Object.keys(COMBAT_MODULES);
 
