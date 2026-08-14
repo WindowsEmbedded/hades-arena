@@ -23,16 +23,14 @@
 
 ## 方式二：打包成 APK（可选，用 Capacitor）
 
-在电脑上（需要 Node.js 和 Android Studio）：
+在电脑上（需要 Node.js、JDK 17+ 和 Android Studio / Android SDK）：
 ```bash
-npm install @capacitor/core @capacitor/cli @capacitor/android
-npx cap add android
-npx cap sync
-# 在 android/app/src/main/AndroidManifest.xml 的 <application> 里加：
-#   android:usesCleartextTraffic="true"
-#   （否则 Android 9+ 默认禁止 ws:// 明文连接局域网服务器）
-npx cap open android   # 用 Android Studio 构建 APK
+npm run dist:android   # 自动安装 Capacitor、生成 android/ 工程并构建 app-debug.apk
 ```
+- APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`
+- 首次后如需修改原生工程可 `npx cap open android` 用 Android Studio 打开。
+- 连局域网服务器前，在 `android/app/src/main/AndroidManifest.xml` 的 `<application>` 里加：
+  `android:usesCleartextTraffic="true"`（否则 Android 9+ 默认禁止 ws:// 明文连接）。
 
 对战仍需要一个运行 Python 服务器的电脑（或公网服务器），手机端连接它的 `ws://IP:8765`。
 

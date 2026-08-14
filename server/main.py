@@ -6,6 +6,7 @@ import json
 import mimetypes
 import os
 import posixpath
+import sys
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -20,7 +21,11 @@ import game
 PORT = int(os.environ.get("PORT", "8765"))
 
 
-ROOT = Path(__file__).resolve().parent.parent
+if getattr(sys, "frozen", False):
+    # PyInstaller onefile: web assets are extracted next to the bundled code
+    ROOT = Path(getattr(sys, "_MEIPASS"))
+else:
+    ROOT = Path(__file__).resolve().parent.parent
 
 
 def _static_response(path: str) -> Optional[Response]:

@@ -1,0 +1,22 @@
+appId: com.hadesarena.game
+productName: Hades Arena
+directories:
+  output: dist/desktop
+  buildResources: build
+files:
+  - out/**
+  - img/**
+  - index.html
+  - manifest.webmanifest
+  - electron/**
+  - package.json
+npmRebuild: false
+linux:
+  target:
+    - AppImage
+  category: Game
+  icon: build/icon.png
+win:
+  target:
+    - portable
+  icon: build/icon.ico
