@@ -3,16 +3,53 @@ from __future__ import annotations
 
 import asyncio
 import json
+import mimetypes
 import os
+import posixpath
 import traceback
+from pathlib import Path
 from typing import Any, Dict, Optional
 
 import websockets
+from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Response
 
 import game
 
 PORT = int(os.environ.get("PORT", "8765"))
+
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _static_response(path: str) -> Optional[Response]:
+    """Serve the web build (index.html / out/ / img/ / manifest) over HTTP."""
+    clean = posixpath.normpath(path.lstrip("/"))
+    if clean in ("", ".", "index.html"):
+        clean = "index.html"
+    if not (clean == "index.html" or clean.startswith("out/")
+            or clean.startswith("img/") or clean == "manifest.webmanifest"):
+        return Response(404, "Not Found", Headers(), b"not found")
+    fp = (ROOT / clean).resolve()
+    if not str(fp).startswith(str(ROOT)) or not fp.is_file():
+        return Response(404, "Not Found", Headers(), b"not found")
+    ctype = mimetypes.guess_type(str(fp))[0] or "application/octet-stream"
+    if ctype == "text/html":
+        ctype = "text/html; charset=utf-8"
+    headers = Headers({
+        "Content-Type": ctype,
+        "Cache-Control": "no-cache",
+        "Access-Control-Allow-Origin": "*",
+    })
+    return Response(200, "OK", headers, fp.read_bytes())
+
+
+async def process_request(_connection, request) -> Optional[Response]:
+    """Websocket upgrades pass through; everything else is served as static files."""
+    if (request.headers.get("Upgrade") or "").lower() == "websocket":
+        return None
+    return _static_response(request.path)
 
 
 class Player:
@@ -329,8 +366,9 @@ async def handler(ws) -> None:
 
 
 async def main() -> None:
-    async with websockets.serve(handler, "0.0.0.0", PORT):
-        print(f"READY ws://0.0.0.0:{PORT}", flush=True)
+    async with websockets.serve(handler, "0.0.0.0", PORT,
+                                process_request=process_request):
+        print(f"READY http+ws://0.0.0.0:{PORT}", flush=True)
         await asyncio.Future()
 
 

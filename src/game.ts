@@ -337,7 +337,10 @@ export class GameScreen {
 
   private transform = { scale: 1, ox: 0, oy: 0 };
   private altHeld = false;
+  private rangeToggle = false;
   private fitScale = 1;
+  private pointers = new Map<number, { x: number; y: number }>();
+  private pinchStart: { dist: number; mx: number; my: number } | null = null;
   private camTargetScale = 1;
   private camAnchor: { sx: number; sy: number; wx: number; wy: number } | null = null;
   private dragging = false;
@@ -388,6 +391,8 @@ export class GameScreen {
   private yesBtnEl: HTMLButtonElement;
   private noBtnEl: HTMLButtonElement;
   private shipStatusEl: HTMLDivElement;
+  private detailBtnEl: HTMLButtonElement;
+  private rangeBtnEl: HTMLButtonElement;
   private tpBarEl: HTMLDivElement;
   private tpFillEl: HTMLDivElement;
   private tpSecEl: HTMLSpanElement;
@@ -448,6 +453,8 @@ export class GameScreen {
     this.yesBtnEl = doc.getElementById('yesBtn') as HTMLButtonElement;
     this.noBtnEl = doc.getElementById('noBtn') as HTMLButtonElement;
     this.shipStatusEl = doc.getElementById('shipStatus') as HTMLDivElement;
+    this.detailBtnEl = doc.getElementById('btnDetails') as HTMLButtonElement;
+    this.rangeBtnEl = doc.getElementById('btnRanges') as HTMLButtonElement;
     this.tpBarEl = doc.getElementById('tpBar') as HTMLDivElement;
     this.tpFillEl = doc.getElementById('tpFill') as HTMLDivElement;
     this.tpSecEl = doc.getElementById('tpSec') as HTMLSpanElement;
@@ -463,6 +470,8 @@ export class GameScreen {
     });
     this.yesBtnEl.addEventListener('click', () => this.confirmPicked());
     this.noBtnEl.addEventListener('click', () => this.handleF3OrEsc());
+    this.detailBtnEl.addEventListener('click', () => this.toggleDetail());
+    this.rangeBtnEl.addEventListener('click', () => this.toggleRanges());
 
     window.addEventListener('resize', this.resize);
     window.addEventListener('keydown', (e) => {
@@ -473,10 +482,7 @@ export class GameScreen {
       }
       if (e.key === 'F1') {
         e.preventDefault();
-        if (!this.inspected) return; // F1 does nothing without a selected target
-        this.detailMode = !this.detailMode;
-        this.detailPanelEl.hidden = !this.detailMode;
-        if (this.detailMode) this.updateDetailPanel();
+        this.toggleDetail();
         return;
       }
       if (e.key === 'F2') {
@@ -696,6 +702,21 @@ export class GameScreen {
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (this.pointers.size >= 2) {
+        // second finger: pinch-to-zoom gesture, don't pan/drag/select
+        this.panning = false;
+        this.dragging = false;
+        this.pressPos = null;
+        const pts = [...this.pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        this.pinchStart = {
+          dist,
+          mx: (pts[0].x + pts[1].x) / 2,
+          my: (pts[0].y + pts[1].y) / 2,
+        };
+        return;
+      }
       this.pressPos = { x: e.clientX, y: e.clientY };
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       const me = this.ships.get(this.myShipId);
@@ -786,6 +807,20 @@ export class GameScreen {
       try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
     });
     this.canvas.addEventListener('pointermove', (e) => {
+      const p = this.pointers.get(e.pointerId);
+      if (p) { p.x = e.clientX; p.y = e.clientY; }
+      if (this.pinchStart && this.pointers.size >= 2) {
+        const pts = [...this.pointers.values()];
+        const dist = Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
+        const mx = (pts[0].x + pts[1].x) / 2;
+        const my = (pts[0].y + pts[1].y) / 2;
+        const rect = this.canvas.getBoundingClientRect();
+        this.applyZoom(dist / this.pinchStart.dist, mx - rect.left, my - rect.top);
+        this.pinchStart.dist = dist;
+        this.pinchStart.mx = mx;
+        this.pinchStart.my = my;
+        return;
+      }
       if (this.panning && this.panStart) {
         this.transform.ox = this.panStart.ox + (e.clientX - this.panStart.x);
         this.transform.oy = this.panStart.oy + (e.clientY - this.panStart.y);
@@ -799,6 +834,8 @@ export class GameScreen {
       this.dragBelt = this.nearestBelt(wx, wy);
     });
     const endDrag = (e: PointerEvent): void => {
+      this.pointers.delete(e.pointerId);
+      if (this.pointers.size < 2) this.pinchStart = null;
       const moved = this.pressPos
         ? Math.hypot(e.clientX - this.pressPos.x, e.clientY - this.pressPos.y) >= 6
         : true;
@@ -851,6 +888,18 @@ export class GameScreen {
       }
     }
     return best;
+  }
+
+  private toggleDetail(): void {
+    if (!this.inspected) return; // does nothing without a selected target
+    this.detailMode = !this.detailMode;
+    this.detailPanelEl.hidden = !this.detailMode;
+    if (this.detailMode) this.updateDetailPanel();
+  }
+
+  private toggleRanges(): void {
+    this.rangeToggle = !this.rangeToggle;
+    this.rangeBtnEl.classList.toggle('active', this.rangeToggle);
   }
 
   private handleF2(): void {
@@ -1965,7 +2014,7 @@ export class GameScreen {
 
   private drawRanges(): void {
     const ctx = this.ctx;
-    const showAll = this.altHeld;
+    const showAll = this.altHeld || this.rangeToggle;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
       const sel = this.inspected?.kind === 'ship' && this.inspected.id === rs.id;

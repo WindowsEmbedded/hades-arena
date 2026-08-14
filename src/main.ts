@@ -20,6 +20,13 @@ interface GameStartInfo {
 const params = new URLSearchParams(location.search);
 const autojoin = params.get('autojoin') === '1';
 
+// Mobile/browser: when the page is served from a remote host, default the
+// websocket address to that same host so the phone talks to the game server.
+if (location.hostname && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1') {
+  const addrEl = document.getElementById('serverAddr') as HTMLInputElement | null;
+  if (addrEl) addrEl.value = `ws://${location.hostname}:${location.port || 8765}`;
+}
+
 let conn: Connection | null = null;
 let myId = 0;
 let game: GameScreen | null = null;

@@ -2,6 +2,12 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1020">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="manifest" href="manifest.webmanifest">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src ws: http: https:; style-src 'self' 'unsafe-inline'; img-src 'self' data: file:">
   <title>Hades Arena</title>
   <style>
@@ -54,7 +60,12 @@
     .tag.host { color: #f5c86b; }
     #hostControls { display: none; }
     #game { width: 100%; height: 100%; position: relative; display: none; }
-    #game canvas { display: block; width: 100%; height: 100%; }
+    #game canvas { display: block; width: 100%; height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; }
+    #hud .mbtn {
+      pointer-events: auto; border: 1px solid #26334f; background: rgba(11,16,32,.72);
+      color: #cfe4f5; border-radius: 8px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+    }
+    #hud .mbtn.active { background: rgba(77,163,255,.35); border-color: #4da3ff; color: #fff; }
     #hud {
       position: absolute; top: 0; left: 0; right: 0;
       display: flex; justify-content: flex-end; padding: 12px 16px;
@@ -64,6 +75,7 @@
       background: rgba(11,16,32,.72); border: 1px solid #26334f;
       border-radius: 8px; padding: 8px 12px;
     }
+    #hudLeftBtns { position: absolute; left: 16px; top: 12px; display: flex; gap: 8px; }
     #hudWrap {
       position: absolute; bottom: 44px; left: 50%; transform: translateX(-50%);
       display: flex; flex-direction: column; align-items: center; gap: 6px;
@@ -162,6 +174,23 @@
     }
     #ranking .rrow .rank { color: #f5c86b; font-weight: 600; }
     #ranking .rrow .st { color: #8294b8; font-size: 12px; }
+  @media (pointer: coarse) {
+    #testWindowBtn { display: none; }
+    .mbtn { min-height: 40px; }
+    #moduleIcons { gap: 8px; }
+    .modIcon { width: 40px; }
+    .modIcon .sq { width: 38px; height: 38px; }
+    .modIcon .sq img { max-width: 26px; max-height: 26px; }
+    .modIcon .st { font-size: 10px; }
+    #hudWrap { bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+    #hudPanel { padding: 8px 10px; gap: 10px; }
+    #dualBar { width: min(46vw, 320px); }
+    #hudRight { font-size: 12px; }
+    #selHint { top: calc(64px + env(safe-area-inset-top, 0px)); font-size: 12px; }
+    #detailPanel { top: calc(64px + env(safe-area-inset-top, 0px)); left: 10px; max-width: 86vw; font-size: 12px; white-space: normal; }
+    #lobby { align-items: flex-start; overflow-y: auto; padding: 16px 12px calc(24px + env(safe-area-inset-bottom, 0px)); }
+    .panel { width: 100%; max-width: 460px; padding: 18px; }
+  }
   </style>
 </head>
 <body>
@@ -222,6 +251,10 @@
     <canvas id="cv"></canvas>
     <div id="hud">
       <div class="box" id="hudRight"></div>
+      <div id="hudLeftBtns">
+        <button id="btnDetails" class="mbtn" type="button">详情</button>
+        <button id="btnRanges" class="mbtn" type="button">范围</button>
+      </div>
     </div>
     <div id="hudWrap">
       <div id="moduleIcons"></div>
