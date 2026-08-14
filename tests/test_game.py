@@ -2057,5 +2057,120 @@ class CombatModuleTest(unittest.TestCase):
         self.assertGreater(ship1["emp_cd"], 0)
 
 
+class AdvancedCombatModuleTest(unittest.TestCase):
+    def make_module_game(self, weapons, positions, modules):
+        players = [
+            SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
+                            combat_modules=list(modules[i]))
+            for i in range(len(weapons))
+        ]
+        return game.Game(players, spawn_positions=positions)
+
+    def test_amplifier_boosts_ships_in_range(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (125.0, 0.0), (300.0, 200.0)],
+                                  [["amplifier"], [], []])
+        a, b, c = g.ships["1"], g.ships["2"], g.ships["3"]
+        g.activate_module("1", "amplifier")
+        g.update()
+        self.assertAlmostEqual(a.damage_mult, 4.0)  # covers the carrier too
+        self.assertAlmostEqual(b.damage_mult, 4.0)  # enemy in range boosted
+        self.assertAlmostEqual(c.damage_mult, 1.0)  # outside the radius
+        for _ in range(round(30.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertAlmostEqual(b.damage_mult, 1.0)  # effect expired
+
+    def test_destiny_blast_and_jump(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["destiny"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        self.assertTrue(g.activate_module("1", "destiny"))
+        self.assertEqual(a.destiny_phase, "prep")
+        for _ in range(round(3.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.destiny_phase, "cooldown")
+        self.assertLessEqual(b.hp, 10000.0 - 15200.0 + 0.01)  # took the blast
+        self.assertIsNotNone(a.parked_at)
+        self.assertIn(g._sector_of(a.x, a.y), g._adjacent_sectors(0, 0))
+
+    def test_destiny_requires_enemy_and_belts(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (400.0, 0.0)],
+                                  [["destiny"], []])
+        a = g.ships["1"]
+        self.assertFalse(g.activate_module("1", "destiny"))  # no enemy in the sector
+        g.ships["2"].x, g.ships["2"].y = 100.0, 0.0  # enemy enters the sector
+        for bl in g.belts:
+            if g._sector_of(bl["x"], bl["y"]) in g._adjacent_sectors(0, 0):
+                bl["hidden"] = True
+        self.assertFalse(g.activate_module("1", "destiny"))  # no belts in neighbors
+        for bl in g.belts:
+            if g._sector_of(bl["x"], bl["y"]) in g._adjacent_sectors(0, 0):
+                bl["hidden"] = False
+                break
+        self.assertTrue(g.activate_module("1", "destiny"))
+
+    def test_barrier_immobilizes_and_freezes_missiles(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["barrier"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "barrier")
+        b.waypoints = [(200.0, 0.0)]
+        g.missiles.append(game.Missile(
+            id=1, from_id="2", x=50.0, y=0.0, dest_x=300.0, dest_y=0.0,
+            weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
+            hp=1000.0, max_hp=1000.0))
+        for _ in range(10):
+            g.update()
+        self.assertAlmostEqual(b.x, 100.0, places=1)  # cannot move inside the barrier
+        self.assertLess(a.hp, 10000.0)  # but it can still fire
+        self.assertAlmostEqual(g.missiles[0].x, 50.0, places=1)  # missile frozen
+
+    def test_barrier_teleport_damage(self):
+        g = self.make_module_game(["battery", "battery", "battery"],
+                                  [(0.0, 0.0), (300.0, 200.0), (100.0, 0.0)],
+                                  [["barrier"], [], []])
+        a, c = g.ships["1"], g.ships["3"]
+        g.activate_module("1", "barrier")
+        g._land_at(c, 50.0, 0.0)  # enemy lands inside the barrier
+        self.assertAlmostEqual(c.hp, 10000.0 - 14000.0, places=1)
+
+    def test_vengeance_auto_trigger(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (200.0, 0.0)],
+                                  [["vengeance"], []])
+        a, b = g.ships["1"], g.ships["2"]
+        a.hp = 1500.0
+        g.update()
+        self.assertEqual(a.vengeance_phase, "prep")
+        for _ in range(round(10.0 / game.TICK_DT) + 2):
+            g.update()
+        self.assertEqual(a.vengeance_phase, "cooldown")
+        self.assertLessEqual(b.hp, 10000.0 - 18988.0 + 0.01)  # blast killed b
+
+    def test_vengeance_cancelled_on_jump(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 200.0)],
+                                  [["vengeance", "teleport"], []])
+        a = g.ships["1"]
+        a.hp = 1500.0
+        g.update()
+        self.assertEqual(a.vengeance_phase, "prep")
+        g._land_at(a, 100.0, 0.0)  # jump
+        self.assertEqual(a.vengeance_phase, "idle")
+        self.assertEqual(a.vengeance_ticks, 0)
+
+    def test_advanced_module_snapshot(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["amplifier", "destiny", "barrier", "vengeance"], []])
+        a = g.ships["1"]
+        g.activate_module("1", "amplifier")
+        g.activate_module("1", "barrier")
+        g.activate_module("1", "destiny")
+        snap = g.snapshot()
+        ship1 = next(s for s in snap["ships"] if s["id"] == "1")
+        self.assertGreater(ship1["amplifier_ticks"], 0)
+        self.assertGreater(ship1["barrier_ticks"], 0)
+        self.assertEqual(ship1["destiny_phase"], "prep")
+        self.assertEqual(ship1["vengeance_phase"], "idle")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -206,6 +206,10 @@ export const MODULE_ICONS: Record<string, string> = {
   solitude: 'img/Mod_Unity_Icon.png',
   fortify: 'img/Mod_Fortify_Icon.png',
   teleport: 'img/Mod_Teleport_Icon.png',
+  amplifier: 'img/Mod_DamageAmplifier_Icon.png',
+  destiny: 'img/Mod_Destiny_Icon.png',
+  barrier: 'img/Mod_Barrier_Icon.png',
+  vengeance: 'img/Mod_Vengeance_Icon.png',
 };
 
 export const COMBAT_MODULES: Record<string, {
@@ -215,11 +219,19 @@ export const COMBAT_MODULES: Record<string, {
   recharge?: number;
   prep?: number;
   dpsPct?: number;
+  amplifyX?: number;
+  damage?: number;
+  teleportDamage?: number;
+  threshold?: number;
 }> = {
   emp: { label: '电磁脉冲', range: 120, duration: 12.5, recharge: 60 },
   solitude: { label: '单枪匹马', dpsPct: 103 },
   fortify: { label: '固若金汤', duration: 12, recharge: 60, dpsPct: 60 },
   teleport: { label: '瞬间传送', prep: 5, recharge: 30, range: 1400 },
+  amplifier: { label: '武器增幅器', range: 130, duration: 30, recharge: 60, amplifyX: 4 },
+  destiny: { label: '命中注定', range: 100, prep: 3, recharge: 60, damage: 15200 },
+  barrier: { label: '屏障', range: 220, duration: 27, recharge: 60, teleportDamage: 14000 },
+  vengeance: { label: '报仇雪恨', range: 300, prep: 10, recharge: 60, threshold: 2000, damage: 18988 },
 };
 export const COMBAT_MODULE_KEYS = Object.keys(COMBAT_MODULES);
 

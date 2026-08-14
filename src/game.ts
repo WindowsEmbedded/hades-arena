@@ -115,6 +115,16 @@ interface ShipSnap {
   teleport_ticks?: number;
   teleport_cd?: number;
   teleport_target?: [number, number] | null;
+  amplifier_ticks?: number;
+  amplifier_cd?: number;
+  destiny_phase?: string;
+  destiny_ticks?: number;
+  destiny_cd?: number;
+  barrier_ticks?: number;
+  barrier_cd?: number;
+  vengeance_phase?: string;
+  vengeance_ticks?: number;
+  vengeance_cd?: number;
 }
 
 interface ShotEvent {
@@ -238,6 +248,16 @@ interface RenderShip {
   teleportTicks: number;
   teleportCd: number;
   teleportTarget: [number, number] | null;
+  amplifierTicks: number;
+  amplifierCd: number;
+  destinyPhase: string;
+  destinyTicks: number;
+  destinyCd: number;
+  barrierTicks: number;
+  barrierCd: number;
+  vengeancePhase: string;
+  vengeanceTicks: number;
+  vengeanceCd: number;
 }
 
 interface Beam {
@@ -749,6 +769,24 @@ export class GameScreen {
       return '可用';
     }
     if (key === 'solitude') return this.solitudeActive(ship) ? '生效' : '未生效';
+    if (key === 'amplifier') {
+      if (ship.amplifierTicks > 0) return `激活 ${ship.amplifierTicks.toFixed(1)}s`;
+      return ship.amplifierCd > 0 ? `CD ${ship.amplifierCd.toFixed(1)}s` : '可用';
+    }
+    if (key === 'destiny') {
+      if (ship.destinyPhase === 'prep') return `准备 ${ship.destinyTicks.toFixed(1)}s`;
+      if (ship.destinyPhase === 'cooldown') return `CD ${ship.destinyCd.toFixed(1)}s`;
+      return '可用';
+    }
+    if (key === 'barrier') {
+      if (ship.barrierTicks > 0) return `激活 ${ship.barrierTicks.toFixed(1)}s`;
+      return ship.barrierCd > 0 ? `CD ${ship.barrierCd.toFixed(1)}s` : '可用';
+    }
+    if (key === 'vengeance') {
+      if (ship.vengeancePhase === 'prep') return `充能 ${ship.vengeanceTicks.toFixed(1)}s`;
+      if (ship.vengeancePhase === 'cooldown') return `CD ${ship.vengeanceCd.toFixed(1)}s`;
+      return '待命';
+    }
     return '';
   }
 
@@ -811,6 +849,10 @@ export class GameScreen {
     const meEsc = this.ships.get(this.myShipId);
     if (meEsc && meEsc.alive && meEsc.teleportPhase === 'prep') {
       this.send({ type: 'cancel_teleport' });
+      return;
+    }
+    if (meEsc && meEsc.alive && meEsc.destinyPhase === 'prep') {
+      this.send({ type: 'cancel_destiny' });
       return;
     }
     if (this.selectMode !== 'off') {
@@ -948,6 +990,16 @@ export class GameScreen {
           teleportTicks: s.teleport_ticks || 0,
           teleportCd: s.teleport_cd || 0,
           teleportTarget: s.teleport_target ? [s.teleport_target[0], s.teleport_target[1]] : null,
+          amplifierTicks: s.amplifier_ticks || 0,
+          amplifierCd: s.amplifier_cd || 0,
+          destinyPhase: s.destiny_phase || 'ready',
+          destinyTicks: s.destiny_ticks || 0,
+          destinyCd: s.destiny_cd || 0,
+          barrierTicks: s.barrier_ticks || 0,
+          barrierCd: s.barrier_cd || 0,
+          vengeancePhase: s.vengeance_phase || 'idle',
+          vengeanceTicks: s.vengeance_ticks || 0,
+          vengeanceCd: s.vengeance_cd || 0,
         };
         this.ships.set(s.id, rs);
       }
@@ -985,6 +1037,16 @@ export class GameScreen {
       rs.teleportTicks = s.teleport_ticks || 0;
       rs.teleportCd = s.teleport_cd || 0;
       rs.teleportTarget = s.teleport_target ? [s.teleport_target[0], s.teleport_target[1]] : null;
+      rs.amplifierTicks = s.amplifier_ticks || 0;
+      rs.amplifierCd = s.amplifier_cd || 0;
+      rs.destinyPhase = s.destiny_phase || 'ready';
+      rs.destinyTicks = s.destiny_ticks || 0;
+      rs.destinyCd = s.destiny_cd || 0;
+      rs.barrierTicks = s.barrier_ticks || 0;
+      rs.barrierCd = s.barrier_cd || 0;
+      rs.vengeancePhase = s.vengeance_phase || 'idle';
+      rs.vengeanceTicks = s.vengeance_ticks || 0;
+      rs.vengeanceCd = s.vengeance_cd || 0;
     }
     for (const id of [...this.ships.keys()]) {
       if (!snapById.has(id)) this.ships.delete(id);
@@ -1023,6 +1085,12 @@ export class GameScreen {
         this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 120, color: 'rgba(128,216,251,0.9)', t0: now });
       } else if (ev.kind === 'teleport') {
         this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: 'teleport' });
+      } else if (ev.kind === 'destiny') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 100, color: 'rgba(255,90,120,0.95)', t0: now });
+      } else if (ev.kind === 'vengeance') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 300, color: 'rgba(255,140,40,0.95)', t0: now });
+      } else if (ev.kind === 'amplifier') {
+        this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: ev.range || 130, color: 'rgba(190,120,255,0.9)', t0: now });
       }
     }
     if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
@@ -1072,7 +1140,7 @@ export class GameScreen {
         this.moduleSquares[key] = sq;
         sq.addEventListener('mouseenter', () => { this.hoveredModule = key; });
         sq.addEventListener('mouseleave', () => { if (this.hoveredModule === key) this.hoveredModule = null; });
-        if (own && key !== 'solitude') {
+        if (own && key !== 'solitude' && key !== 'vengeance') {
           sq.classList.add('clickable');
           sq.addEventListener('click', () => {
             if (key === 'teleport') this.handleTeleportClick();
@@ -1642,6 +1710,17 @@ export class GameScreen {
           ctx.lineWidth = 1.2;
           ctx.stroke();
           ctx.setLineDash([]);
+        } else {
+          const cr = COMBAT_MODULES[this.hoveredModule]?.range;
+          if (cr) {
+            ctx.beginPath();
+            ctx.arc(hx, hy, cr * this.transform.scale, 0, Math.PI * 2);
+            ctx.strokeStyle = 'rgba(255,255,255,0.5)';
+            ctx.setLineDash([6, 6]);
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.setLineDash([]);
+          }
         }
       }
     }
@@ -2125,6 +2204,23 @@ export class GameScreen {
             ctx.lineCap = 'butt';
           }
         }
+      }
+
+      // amplifier: purple aura ring while active
+      if (rs.amplifierTicks > 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 34, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(190,120,255,0.7)';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+      }
+      // barrier: blue force-field ring while active
+      if (rs.barrierTicks > 0) {
+        ctx.beginPath();
+        ctx.arc(x, y, 40, 0, Math.PI * 2);
+        ctx.strokeStyle = 'rgba(80,180,255,0.75)';
+        ctx.lineWidth = 2.5;
+        ctx.stroke();
       }
 
       // EMP: two screen-fixed red arcs, blinking (fade in/out), not ship-rotated

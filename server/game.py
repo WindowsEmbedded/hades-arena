@@ -188,6 +188,10 @@ COMBAT_MODULES: Dict[str, Dict[str, Any]] = {
     "solitude": {"label": "单枪匹马", "dps_boost_pct": 103.0},
     "fortify":  {"label": "固若金汤", "duration": 12.0, "recharge": 60.0, "dps_boost_pct": 60.0},
     "teleport": {"label": "瞬间传送", "prep": 5.0, "recharge": 30.0, "range": 1400.0},
+    "amplifier": {"label": "武器增幅器", "range": 130.0, "duration": 30.0, "recharge": 60.0, "amplify_x": 4.0},
+    "destiny":   {"label": "命中注定", "range": 100.0, "prep": 3.0, "recharge": 60.0, "damage": 15200.0},
+    "barrier":   {"label": "屏障", "range": 220.0, "duration": 27.0, "recharge": 60.0, "teleport_damage": 14000.0},
+    "vengeance": {"label": "报仇雪恨", "range": 300.0, "prep": 10.0, "recharge": 60.0, "threshold": 2000.0, "damage": 18988.0},
 }
 COMBAT_MODULE_KEYS = tuple(COMBAT_MODULES.keys())
 
@@ -414,6 +418,16 @@ class Ship:
     teleport_ticks: int = 0
     teleport_cd_ticks: int = 0
     teleport_target: Optional[Tuple[float, float]] = None
+    amplifier_ticks: int = 0    # active remaining
+    amplifier_cd_ticks: int = 0
+    destiny_phase: str = "ready"  # ready | prep | cooldown
+    destiny_ticks: int = 0
+    destiny_cd_ticks: int = 0
+    barrier_ticks: int = 0      # active remaining
+    barrier_cd_ticks: int = 0
+    vengeance_phase: str = "idle"  # idle | prep | cooldown
+    vengeance_ticks: int = 0
+    vengeance_cd_ticks: int = 0
 
 
 @dataclass
@@ -859,6 +873,34 @@ class Game:
                 ship.teleport_ticks -= 1
                 if ship.teleport_ticks <= 0:
                     self._do_teleport(ship)
+            if ship.amplifier_ticks > 0:
+                ship.amplifier_ticks -= 1
+            if ship.amplifier_cd_ticks > 0:
+                ship.amplifier_cd_ticks -= 1
+            if ship.barrier_ticks > 0:
+                ship.barrier_ticks -= 1
+            if ship.barrier_cd_ticks > 0:
+                ship.barrier_cd_ticks -= 1
+            if ship.destiny_cd_ticks > 0:
+                ship.destiny_cd_ticks -= 1
+            if ship.destiny_phase == "cooldown" and ship.destiny_cd_ticks <= 0:
+                ship.destiny_phase = "ready"
+            if ship.destiny_phase == "prep":
+                ship.destiny_ticks -= 1
+                if ship.destiny_ticks <= 0:
+                    self._do_destiny(ship)
+            if ship.vengeance_cd_ticks > 0:
+                ship.vengeance_cd_ticks -= 1
+                if ship.vengeance_cd_ticks <= 0 and ship.vengeance_phase == "cooldown":
+                    ship.vengeance_phase = "idle"
+            if (ship.vengeance_phase == "idle"
+                    and ship.hp < COMBAT_MODULES["vengeance"]["threshold"]):
+                ship.vengeance_phase = "prep"
+                ship.vengeance_ticks = round(COMBAT_MODULES["vengeance"]["prep"] / TICK_DT)
+            if ship.vengeance_phase == "prep":
+                ship.vengeance_ticks -= 1
+                if ship.vengeance_ticks <= 0:
+                    self._do_vengeance(ship)
             self._recompute_damage_mult(ship)
 
     def _recompute_damage_mult(self, ship: Ship) -> None:
@@ -867,7 +909,18 @@ class Game:
             mult *= 1.0 + COMBAT_MODULES["solitude"]["dps_boost_pct"] / 100.0
         if ship.fortify_ticks > 0:
             mult *= 1.0 + COMBAT_MODULES["fortify"]["dps_boost_pct"] / 100.0
+        mult *= self._amplifier_mult(ship)
         ship.damage_mult = mult
+
+    def _amplifier_mult(self, ship: Ship) -> float:
+        """Highest active amplifier covering this ship (affects every team)."""
+        amp = COMBAT_MODULES["amplifier"]
+        best = 1.0
+        for s in self.ships.values():
+            if (s.alive and s.amplifier_ticks > 0
+                    and _dist(s.x, s.y, ship.x, ship.y) <= amp["range"]):
+                best = max(best, amp["amplify_x"])
+        return best
 
     def _do_teleport(self, ship: Ship) -> None:
         ship.teleport_phase = "cooldown"
@@ -877,19 +930,46 @@ class Game:
             return  # no target picked: teleport fails, cooldown keeps counting
         tx, ty = target
         self.events.append({"kind": "teleport", "from": ship.id, "x": tx, "y": ty})
-        ship.x, ship.y = tx, ty
+        self._land_at(ship, tx, ty)
+
+    def _barrier_covers(self, x: float, y: float, team: int) -> bool:
+        b = COMBAT_MODULES["barrier"]
+        for s in self.ships.values():
+            if (s.alive and s.barrier_ticks > 0 and s.team != team
+                    and _dist(s.x, s.y, x, y) <= b["range"]):
+                return True
+        return False
+
+    def _inside_enemy_barrier(self, ship: Ship) -> bool:
+        return self._barrier_covers(ship.x, ship.y, ship.team)
+
+    def _missile_inside_enemy_barrier(self, ms: Missile) -> bool:
+        mteam = self._missile_team(ms)
+        if mteam is None:
+            return False
+        return self._barrier_covers(ms.x, ms.y, mteam)
+
+    def _land_at(self, ship: Ship, x: float, y: float) -> None:
+        """Jump/teleport to a belt position, then park; barrier/vengeance hooks."""
+        ship.x, ship.y = x, y
         ship.waypoints = []
         ship.speed = 0.0
-        self._park_ship(ship, tx, ty)
-        ship.heading = math.pi / 4.0  # rest orientation
+        if self._barrier_covers(x, y, ship.team):
+            self._apply_damage(ship, COMBAT_MODULES["barrier"]["teleport_damage"])
+        self._park_ship(ship, x, y)
+        ship.heading = math.pi / 4.0
+        # jumping cancels an in-progress vengeance prep
+        ship.vengeance_phase = "idle"
+        ship.vengeance_ticks = 0
 
     def _move(self, ship: Ship, dt: float) -> None:
         if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
-                or ship.teleport_phase == "prep"):
+                or ship.teleport_phase == "prep" or ship.destiny_phase == "prep"
+                or self._inside_enemy_barrier(ship)):
             ship.speed = 0.0
             if ship.teleport_phase == "prep":
                 ship.heading = math.pi / 4.0  # rest orientation while charging
-            return  # disabled/immobilized or charging the teleport
+            return  # disabled/immobilized/charging or inside an enemy barrier
         if ship.waypoints:
             tx, ty = ship.waypoints[0]
             dx, dy = tx - ship.x, ty - ship.y
@@ -1315,6 +1395,9 @@ class Game:
                 ms.emp_ticks -= 1
                 remaining.append(ms)
                 continue
+            if self._missile_inside_enemy_barrier(ms):
+                remaining.append(ms)
+                continue
             dx, dy = ms.dest_x - ms.x, ms.dest_y - ms.y
             d = math.hypot(dx, dy)
             step = ms.speed * dt
@@ -1451,7 +1534,84 @@ class Game:
             ship.teleport_phase = "picking"  # choose a belt first; no prep/cd yet
             ship.teleport_target = None
             return True
+        if module == "amplifier":
+            if ship.amplifier_cd_ticks > 0:
+                return False
+            ship.amplifier_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.amplifier_ticks = round(cfg["duration"] / TICK_DT)
+            self.events.append({"kind": "amplifier", "from": ship.id,
+                                "x": ship.x, "y": ship.y, "range": cfg["range"]})
+            self._recompute_damage_mult(ship)
+            return True
+        if module == "barrier":
+            if ship.barrier_cd_ticks > 0:
+                return False
+            ship.barrier_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.barrier_ticks = round(cfg["duration"] / TICK_DT)
+            return True
+        if module == "destiny":
+            if ship.destiny_phase != "ready":
+                return False
+            if not self._destiny_can_activate(ship):
+                return False
+            ship.destiny_phase = "prep"
+            ship.destiny_ticks = round(cfg["prep"] / TICK_DT)
+            ship.destiny_cd_ticks = round(cfg["recharge"] / TICK_DT)
+            ship.waypoints = []
+            ship.speed = 0.0
+            return True
         return False
+
+    def _destiny_can_activate(self, ship: Ship) -> bool:
+        sec = self._sector_of(ship.x, ship.y)
+        if sec is None:
+            return False
+        foes = [s for s in self.ships.values()
+                if s.alive and s.team != ship.team
+                and self._sector_of(s.x, s.y) == sec]
+        if not foes:
+            return False
+        neighbors = self._adjacent_sectors(sec[0], sec[1])
+        return any(not b.get("hidden") and self._sector_of(b["x"], b["y"]) in neighbors
+                   for b in self.belts)
+
+    def _do_destiny(self, ship: Ship) -> None:
+        ship.destiny_phase = "cooldown"
+        cfg = COMBAT_MODULES["destiny"]
+        dmg = self._reduce_aoe(ship.x, ship.y, ship.team, cfg["damage"])
+        self.events.append({"kind": "destiny", "from": ship.id,
+                            "x": ship.x, "y": ship.y, "range": cfg["range"]})
+        for f in self.ships.values():
+            if f.alive and f.team != ship.team and _dist(ship.x, ship.y, f.x, f.y) <= cfg["range"]:
+                self._apply_damage(f, dmg)
+        sec = ship.cerberus_sector if ship.cerberus_type else self._sector_of(ship.x, ship.y)
+        neighbors = self._adjacent_sectors(sec[0], sec[1]) if sec else set()
+        belts = [b for b in self.belts if not b.get("hidden")
+                 and self._sector_of(b["x"], b["y"]) in neighbors]
+        rng = self._rng or random
+        if belts:
+            b = rng.choice(belts)
+            self._land_at(ship, b["x"], b["y"])
+
+    def _do_vengeance(self, ship: Ship) -> None:
+        ship.vengeance_phase = "cooldown"
+        ship.vengeance_cd_ticks = round(COMBAT_MODULES["vengeance"]["recharge"] / TICK_DT)
+        cfg = COMBAT_MODULES["vengeance"]
+        dmg = self._reduce_aoe(ship.x, ship.y, ship.team, cfg["damage"])
+        self.events.append({"kind": "vengeance", "from": ship.id,
+                            "x": ship.x, "y": ship.y, "range": cfg["range"]})
+        for f in self.ships.values():
+            if f.alive and f.team != ship.team and _dist(ship.x, ship.y, f.x, f.y) <= cfg["range"]:
+                self._apply_damage(f, dmg)
+
+    def cancel_destiny(self, ship_id: str) -> bool:
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.destiny_phase != "prep":
+            return False
+        ship.destiny_phase = "ready"
+        ship.destiny_ticks = 0
+        ship.destiny_cd_ticks = 0
+        return True
 
     def set_teleport_target(self, ship_id: str, x: float, y: float) -> bool:
         ship = self.ships.get(ship_id)
@@ -1641,6 +1801,16 @@ class Game:
                 "teleport_ticks": round(s.teleport_ticks * TICK_DT, 1),
                 "teleport_cd": round(s.teleport_cd_ticks * TICK_DT, 1),
                 "teleport_target": list(s.teleport_target) if s.teleport_target else None,
+                "amplifier_ticks": round(s.amplifier_ticks * TICK_DT, 1),
+                "amplifier_cd": round(s.amplifier_cd_ticks * TICK_DT, 1),
+                "destiny_phase": s.destiny_phase,
+                "destiny_ticks": round(s.destiny_ticks * TICK_DT, 1),
+                "destiny_cd": round(s.destiny_cd_ticks * TICK_DT, 1),
+                "barrier_ticks": round(s.barrier_ticks * TICK_DT, 1),
+                "barrier_cd": round(s.barrier_cd_ticks * TICK_DT, 1),
+                "vengeance_phase": s.vengeance_phase,
+                "vengeance_ticks": round(s.vengeance_ticks * TICK_DT, 1),
+                "vengeance_cd": round(s.vengeance_cd_ticks * TICK_DT, 1),
                 "chain_mode": s.chain_mode,
                 "chain_links": s.chain_links,
                 "chain_linked_to": s.chain_linked_to,
