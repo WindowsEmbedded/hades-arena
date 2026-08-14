@@ -7,7 +7,7 @@ export const SHIP = {
   radius: 50,         // AU
 };
 
-export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery' | 'bomber_launcher' | 'phoenix_dual_laser' | 'storm_darts' | 'delta_rocket' | 'omega_rocket' | 'remote_bomb';
+export type WeaponKey = 'battery' | 'mass_battery' | 'laser' | 'barrage' | 'dual_laser' | 'pulse' | 'dart_launcher' | 'rocket_launcher' | 'chain_ray' | 'sentinel_battery' | 'guardian_battery' | 'colossus_laser' | 'interceptor_mbattery' | 'bomber_launcher' | 'phoenix_dual_laser' | 'storm_darts' | 'delta_rocket' | 'omega_rocket' | 'remote_bomb' | 'drone_chain_ray' | 'drone_battery_squad' | 'drone_battery_delta' | 'drone_battery_cerb' | 'drone_laser' | 'drone_rocket';
 
 export const WEAPONS: Record<WeaponKey, {
   label: string;
@@ -161,6 +161,12 @@ export const WEAPONS: Record<WeaponKey, {
     missileSpeed: 0, missileDamage: 34000, blast: 120,
     suppressionBlast: 80, suppressionDamage: 7500,
   },
+  drone_chain_ray: { label: '链式射线（无人机）', dps: 800, range: 160, interval: 0.2, maxTargets: 1, hidden: true },
+  drone_battery_squad: { label: '无人机炮', dps: 206, range: 120, interval: 0.5, maxTargets: 1, hidden: true },
+  drone_battery_delta: { label: '无人机炮', dps: 400, range: 120, interval: 0.5, maxTargets: 1, hidden: true },
+  drone_battery_cerb: { label: '冥犬无人机炮', dps: 1500, range: 120, interval: 0.5, maxTargets: 1, hidden: true },
+  drone_laser: { label: '激光炮塔', range: 120, interval: 0.2, maxTargets: 3, ramp: [[0, 200], [5, 1512], [10, 2400]], hidden: true },
+  drone_rocket: { label: '无人机火箭', range: 600, interval: 12, maxTargets: 1, minRange: 140, hidden: true, missileDamage: 5100, missileSpeed: 100, blast: 100 },
 };
 
 export const CERBERUS_TYPES: Record<string, { label: string; sprite: string }> = {

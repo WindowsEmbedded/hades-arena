@@ -1400,7 +1400,7 @@ export class GameScreen {
     }
     this.moduleIconsEl.style.display = 'flex';
     const own = ship.id === this.myShipId;
-    const keys: string[] = [ship.weapon];
+    const keys: string[] = ship.droneType && !ship.weapon ? [] : [ship.weapon];
     if (ship.shieldType && ship.shieldType !== 'none') keys.push(ship.shieldType);
     for (const m of ship.combatModules || []) keys.push(m);
     for (const m of ship.droneModules || []) keys.push(m);
@@ -1971,6 +1971,7 @@ export class GameScreen {
       const sel = this.inspected?.kind === 'ship' && this.inspected.id === rs.id;
       if (!showAll && !sel) continue;
       const w = WEAPONS[rs.weapon as WeaponKey];
+      if (!w) continue;  // support drones (repair/decoy) carry no weapon
       const own = rs.id === this.myShipId;
       const sx = this.toScreenX(rs.cx);
       const sy = this.toScreenY(rs.cy);
@@ -2094,7 +2095,11 @@ export class GameScreen {
 
   private shipDps(rs: RenderShip): number {
     const w = WEAPONS[rs.weapon as WeaponKey];
+    if (!w) return 0;  // support drones (repair/decoy) carry no weapon
     const mult = rs.damageMult || 1;
+    if (rs.weapon === 'drone_rocket') {
+      return ((w.missileDamage || 0) / (w.interval || 12)) * mult;
+    }
     if (rs.weapon === 'laser' || rs.weapon === 'dual_laser' || rs.weapon === 'colossus_laser' || rs.weapon === 'phoenix_dual_laser') {
       const ramp = w.ramp || [];
       const rampTime = (rs.weapon === 'dual_laser' || rs.weapon === 'phoenix_dual_laser')
