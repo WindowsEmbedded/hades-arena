@@ -9,7 +9,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import websockets
 
-from .actions import plan_messages
+from .actions import (MOD_EMP, MOD_REPAIR, MOD_SHIELD, MOD_SUSPEND, MOD_TELEPORT,
+                      MOVE_HOLD, choose_belt, plan_messages)
 from .state import GameState
 
 # 轨迹条目: (obs, move, module, (logp_move, logp_module), value, reward, done)
@@ -56,9 +57,11 @@ class AIClient:
         self.state: Optional[GameState] = None
         self.episodes_done = 0
         self.rollout: List[RolloutEntry] = []
-        self._pending: Optional[Tuple[np.ndarray, int, int, Tuple[float, float], float]] = None
+        # (obs, move, module, (logp_move, logp_module), value, action_pen)
+        self._pending: Optional[Tuple[np.ndarray, int, int, Tuple[float, float], float, float]] = None
         self._prev_hp: Optional[float] = None
         self._prev_enemy_hp: Dict[str, float] = {}
+        self._last_belt: Optional[Tuple[float, float]] = None
         self.last_reward = 0.0
 
     # ------------------------------------------------------------------
@@ -118,23 +121,84 @@ class AIClient:
         self._pending = None
         self._prev_hp = None
         self._prev_enemy_hp = {}
+        self._last_belt = None
         self.last_reward = 0.0
 
     async def _step(self) -> None:
-        # 1) 结算上一步（状态差值 -> 奖励），追加到轨迹
+        # 1) 结算上一步：状态差值奖励 + 上一步动作惩罚，追加到轨迹
         r = self._tick_reward()
         if self._pending is not None:
-            obs, move, mod, logp, value = self._pending
-            self.rollout.append((obs, move, mod, logp, value, r, False))
+            obs, move, mod, logp, value, action_pen = self._pending
+            self.rollout.append((obs, move, mod, logp, value, r + action_pen, False))
             self._pending = None
         # 2) 决策并发送
         if self.state is None:
             return
         obs = self.state.obs()
         move, mod, logp, value = self.policy.act(obs)
-        self._pending = (obs, move, mod, logp, value)
-        for m in plan_messages(self.state, move, mod):
+        msgs = plan_messages(self.state, move, mod)
+        action_pen = self._action_penalty(self.state, move, mod, msgs)
+        self._pending = (obs, move, mod, logp, value, action_pen)
+        for m in msgs:
             await self.ws.send(json.dumps(m))
+
+    def _action_penalty(self, state: GameState, move_idx: int, module_idx: int,
+                        msgs: List[Dict[str, Any]]) -> float:
+        """动作惩罚：针对乱跑与浪费模组（仅在实际执行了该动作时计罚）。"""
+        pen = 0.0
+        own = state.own()
+        if own is None or not own.get("alive"):
+            return pen
+        ox, oy = own["x"], own["y"]
+        foes = [e for e in state.enemies() if e.get("alive")]
+        nd = min((math.hypot(e["x"] - ox, e["y"] - oy) for e in foes), default=1e9)
+        executed = {m.get("type") for m in msgs}
+
+        # ---- 移动：乱跑惩罚 ----
+        if "cmd" in executed:
+            belt = choose_belt(state, move_idx)
+            if belt is not None:
+                bx, by = belt["x"], belt["y"]
+                # 目的地比当前位置更远离最近的敌人 -> 乱跑
+                if nd < 1e9:
+                    nd2 = min((math.hypot(e["x"] - bx, e["y"] - by) for e in foes),
+                              default=math.hypot(bx - ox, by - oy))
+                    if nd2 > nd + 150:
+                        pen -= 0.03
+                # 目的地处于下次缩圈区域 -> 危险航行
+                if math.hypot(bx, by) < state.circle.get("next_radius", 0.0):
+                    pen -= 0.05
+                # 频繁更换目的地
+                if self._last_belt is not None and (bx, by) != self._last_belt:
+                    pen -= 0.01
+                self._last_belt = (bx, by)
+        else:
+            self._last_belt = None
+
+        # ---- 模组：浪费惩罚（仅当动作确实发出） ----
+        hp_ratio = own.get("hp", 0.0) / max(own.get("max_hp", 1.0), 1.0)
+        if module_idx == MOD_SHIELD and "activate_shield" in executed:
+            if hp_ratio > 0.7 and nd > 300:
+                pen -= 0.05  # 高血量且附近无敌人时开盾
+        elif module_idx == MOD_TELEPORT and "activate_module" in executed:
+            if nd > 600:
+                pen -= 0.05  # 附近没有敌人时传送
+            else:
+                belt = choose_belt(state, move_idx)
+                if belt is not None:
+                    bd = math.hypot(belt["x"] - ox, belt["y"] - oy)
+                    if bd < 200:
+                        pen -= 0.03  # 传送距离过短
+        elif module_idx == MOD_EMP and "activate_module" in executed:
+            if nd > 120:
+                pen -= 0.05  # EMP 射程外空放
+        elif module_idx == MOD_REPAIR and "activate_drone" in executed:
+            if hp_ratio > 0.95:
+                pen -= 0.05  # 满血放维修无人机
+        elif module_idx == MOD_SUSPEND and "activate_module" in executed:
+            if nd > 240:
+                pen -= 0.05  # 放缓时间射程外空放
+        return pen
 
     def _tick_reward(self) -> float:
         """基于快照差值计算本 tick 奖励（自身血量变化 + 对敌伤害 - 毒圈危险 + 存活）。"""
@@ -168,8 +232,8 @@ class AIClient:
         r = self._tick_reward()
         r += self._placement_bonus(ranking)
         if self._pending is not None:
-            obs, move, mod, logp, value = self._pending
-            self.rollout.append((obs, move, mod, logp, value, r, True))
+            obs, move, mod, logp, value, action_pen = self._pending
+            self.rollout.append((obs, move, mod, logp, value, r + action_pen, True))
             self._pending = None
         self.last_reward = r
 
