@@ -193,6 +193,9 @@ async def game_loop() -> None:
     try:
         for p in room.players.values():
             await _send_game_start(p.ws, p.ship_id, spectator=False)
+        # 留在对局的观战者：下一局开赛时同样收到 game_start（前端复用画面继续观看）
+        for ws in list(room.spectators):
+            await _send_game_start(ws, None, spectator=True)
         while not g.over:
             while not room.queue.empty():
                 player, msg = room.queue.get_nowait()
@@ -250,7 +253,8 @@ async def game_loop() -> None:
         traceback.print_exc()
     finally:
         room.game = None
-        room.spectators.clear()  # 对局结束回到大厅，观战连接不再保留
+        # 观战连接跨局保留：选择「留在对局」的观战者可在下一局继续观看；
+        # 连接断开时由 on_disconnect 清理。
         for p in room.players.values():
             p.ship_id = None
         room.status = "lobby"

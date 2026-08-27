@@ -1783,6 +1783,35 @@ export class GameScreen {
     document.getElementById('backBtn')!.addEventListener('click', () => location.reload());
   }
 
+  /** 观战者选择「留在对局」：关闭结束面板，停留在游戏画面。 */
+  hideGameOver(): void {
+    this.overlayEl.hidden = true;
+  }
+
+  /** 观战者留在对局且服务器开启下一局时，复用本画面继续观看。 */
+  reset(info: { map: MapInfo; matchDuration: number; players: PlayerInfo[] }): void {
+    this.map = info.map;
+    this.totalPlayers = info.players.length;
+    this.remaining = info.players.length;
+    this.timeLeft = info.matchDuration;
+    this.ships.clear();
+    this.missiles = [];
+    this.beams = [];
+    this.explosions = [];
+    this.pulses = [];
+    this.circle = null;
+    this.hiddenBelts = new Set();
+    this.inspected = this.myShipId ? { kind: 'ship', id: this.myShipId } : null;
+    this.selectMode = 'off';
+    this.teleportPicking = false;
+    this.bondPicking = false;
+    this.rocketAiming = null;
+    this.dronePicking = null;
+    this.iconsKey = '';
+    this.resize();
+    this.updateHud();
+  }
+
   // ---------- render loop ----------
 
   private frame = (tms: number): void => {

@@ -183,6 +183,24 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(server_main.room.players), 1)
         self.assertEqual(len(server_main.room.spectators), 0)
 
+    async def test_spectator_stays_into_next_match(self):
+        (p1, p2), (_s1, _s2) = await self._start_full_game(count=2)
+        spec, ss = await self._join("观众", spectate=True)
+        await self._wait_for(ss, "game_start")
+        # 结束本局：观战连接保留（留在对局）
+        server_main.room.game.elapsed = game.MATCH_SECONDS - 0.05
+        await self._wait_for(ss, "game_over")
+        self.assertEqual(len(server_main.room.spectators), 1)  # 留在对局的观战连接保留
+        # 房主重新开局 -> 观战者收到第二个 game_start（复用画面继续观看）
+        await p1.send(json.dumps({"type": "start", "player_count": 2, "cerberus_level": "off"}))
+        for _ in range(100):
+            if sum(1 for m in ss if m.get("type") == "game_start") >= 2:
+                break
+            await asyncio.sleep(0.02)
+        gs2 = [m for m in ss if m.get("type") == "game_start"][-1]
+        self.assertTrue(gs2.get("spectator"))
+        self.assertIsNone(gs2.get("your_ship"))
+
     async def test_spectator_cleanup_on_disconnect(self):
         await self._start_full_game(count=2)
         spec, ss = await self._join("观众", spectate=True)

@@ -32,6 +32,7 @@ let conn: Connection | null = null;
 let myId = 0;
 let game: GameScreen | null = null;
 let gameOverShown = false;
+let spectating = false;
 
 const lobby = new Lobby(document, {
   autojoin,
@@ -97,6 +98,12 @@ function handleMessage(raw: unknown): void {
       }>);
       game?.showGameOver(ranking);
       gameOverShown = true;
+      // 观战者结束时可选择留在对局（继续观看下一局）或返回大厅
+      const stayBtn = document.getElementById('stayBtn') as HTMLButtonElement | null;
+      if (stayBtn) {
+        stayBtn.style.display = spectating ? 'block' : 'none';
+        stayBtn.onclick = () => { game?.hideGameOver(); };
+      }
       break;
     }
     case 'error':
@@ -111,7 +118,13 @@ function handleMessage(raw: unknown): void {
 
 function startGame(info: GameStartInfo): void {
   gameOverShown = false;
+  spectating = !!info.spectator;
   lobby.hide();
+  if (game) {
+    // 观战者选择「留在对局」后，服务器开启下一局：复用画面继续观看
+    game.reset({ map: info.map, players: info.players, matchDuration: info.match_duration });
+    return;
+  }
   game = new GameScreen(document, {
     map: info.map,
     myShipId: info.your_ship,  // 观战者为 null：无己方舰船视角
