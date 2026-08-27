@@ -6,6 +6,7 @@ Values come from the userxinos.github.io/HadesSpace wiki data
 from __future__ import annotations
 
 import math
+import os
 import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -21,7 +22,7 @@ SHIP_HP = 10000.0          # battleship lv7 HP
 SHIP_RADIUS = 50.0         # AU (rendering / hit visuals only)
 ARRIVE_EPS = 2.0           # AU
 PARK_OFFSET_AU = 35.0      # ship parks below the asteroid after arrival
-MATCH_SECONDS = 220.0      # Blue Star Lifetime
+MATCH_SECONDS = float(os.environ.get("HS_MATCH_SECONDS", 220.0))  # 可由环境变量缩短（AI 自对弈用短局）
 
 # shrinking circle (toxic zone)
 CIRCLE_CENTER = (0.0, 0.0)
