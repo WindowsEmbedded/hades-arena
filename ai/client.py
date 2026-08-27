@@ -91,6 +91,8 @@ class AIClient:
         self._prev_enemy_hp: Dict[str, float] = {}
         self._last_belt: Optional[Tuple[float, float]] = None
         self.last_reward = 0.0
+        self._deciding = False  # 是否有决策任务在飞行（避免并发决策/阻塞接收）
+        self._episode = 0  # 局号：局间切换时丢弃过期决策结果
 
     # ------------------------------------------------------------------
     async def run(self) -> None:
@@ -187,6 +189,7 @@ class AIClient:
 
     # ------------------------------------------------------------------
     def _reset_episode(self) -> None:
+        self._episode += 1
         self.rollout = []
         self._pending = None
         self._prev_hp = None
@@ -201,17 +204,34 @@ class AIClient:
             obs, move, mod, logp, value, action_pen = self._pending
             self.rollout.append((obs, move, mod, logp, value, r + action_pen, False))
             self._pending = None
-        # 2) 决策并发送
-        if self.state is None:
+        # 2) 派发决策任务（不在此处等待）：PPO 更新持锁期间接收循环始终消费消息
+        if self.state is None or self._deciding:
             return
-        obs = self.state.obs()
-        # act 在线程中执行：训练更新持锁时也不阻塞接收循环，避免服务器发送阻塞/超时断连
-        move, mod, logp, value = await asyncio.to_thread(self.policy.act, obs)
-        msgs = plan_messages(self.state, move, mod)
-        action_pen = self._action_penalty(self.state, move, mod, msgs)
-        self._pending = (obs, move, mod, logp, value, action_pen)
-        for m in msgs:
-            await self.ws.send(json.dumps(m))
+        self._deciding = True
+        asyncio.create_task(self._decide())
+
+    async def _decide(self) -> None:
+        """在后台线程中采样动作并发送；局号变化时丢弃过期结果。"""
+        ep = self._episode
+        try:
+            state = self.state
+            if state is None:
+                return
+            obs = state.obs()
+            move, mod, logp, value = await asyncio.to_thread(self.policy.act, obs)
+            if ep != self._episode:
+                return  # 已经进入新一局，丢弃过期决策
+            msgs = plan_messages(state, move, mod)
+            action_pen = self._action_penalty(state, move, mod, msgs)
+            self._pending = (obs, move, mod, logp, value, action_pen)
+            for m in msgs:
+                await self.ws.send(json.dumps(m))
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:  # noqa: BLE001
+            print(f"[{self.name}] 决策异常：{e}")
+        finally:
+            self._deciding = False
 
     def _action_penalty(self, state: GameState, move_idx: int, module_idx: int,
                         msgs: List[Dict[str, Any]]) -> float:
