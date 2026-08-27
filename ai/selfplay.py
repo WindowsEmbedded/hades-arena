@@ -78,7 +78,8 @@ async def main() -> None:
             threshold = args.num_players * args.update_every
             while True:
                 await asyncio.sleep(0.3)
-                all_done = all(c.episodes_done >= args.episodes for c in clients)
+                all_done = all(c.episodes_done >= args.episodes or c._aborted
+                               for c in clients)
                 if rollouts and (len(rollouts) >= threshold or all_done):
                     batch = rollouts[:]
                     rollouts.clear()
@@ -100,7 +101,11 @@ async def main() -> None:
 
         tasks = [asyncio.create_task(c.run()) for c in clients]
         tasks.append(asyncio.create_task(trainer()))
-        await asyncio.gather(*tasks)
+        # 单个客户端连接断开不应中断整个训练（连接异常已在 client 内优雅收尾）
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        for c, res in zip(clients, results):
+            if isinstance(res, Exception) and not c._aborted:
+                print(f"[{c.name}] 异常退出：{res}")
         print(f"训练完成：{updates} 次 PPO 更新，权重保存于 {args.checkpoint}")
     finally:
         proc.terminate()

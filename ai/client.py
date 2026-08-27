@@ -9,6 +9,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import websockets
+from websockets.exceptions import ConnectionClosed
 
 from .actions import (DRONE_REPAIR, MOD_AMPLIFIER, MOD_BARRIER, MOD_BOND,
                       MOD_DELTA_ROCKET, MOD_DESTINY, MOD_EMP, MOD_FORTIFY, MOD_LEAP,
@@ -81,6 +82,7 @@ class AIClient:
         self.own_id: Optional[str] = None
         self.state: Optional[GameState] = None
         self.episodes_done = 0
+        self._aborted = False  # 连接异常断开
         self._in_game = False  # 是否已收到 game_start（用于自动重开判断）
         self.rollout: List[RolloutEntry] = []
         # (obs, move, module, (logp_move, logp_module), value, action_pen)
@@ -92,7 +94,7 @@ class AIClient:
 
     # ------------------------------------------------------------------
     async def run(self) -> None:
-        """连接并游玩；max_episodes 达到后返回。"""
+        """连接并游玩；max_episodes 达到或连接断开后返回。"""
         async with websockets.connect(self.url) as ws:
             self.ws = ws
             await ws.send(json.dumps({
@@ -103,46 +105,66 @@ class AIClient:
                 "combat_modules": self.combat_modules,
                 "drone_modules": self.drone_modules,
             }))
-            async for raw in ws:
-                msg = json.loads(raw)
-                mtype = msg.get("type")
-                if mtype == "welcome":
-                    self.player_id = msg.get("player_id")
-                    self.is_host = self.is_host or bool(msg.get("is_host"))
-                elif mtype == "lobby_state":
-                    if self.is_host and msg.get("status") in ("lobby", "waiting"):
-                        players = msg.get("players") or []
-                        if len(players) >= self.target_count:
-                            await self._send_start(ws)
-                elif mtype == "game_start":
-                    self._in_game = True
-                    self.state = GameState(msg["map"], msg.get("your_ship"))
-                    self.own_id = msg.get("your_ship")
-                    self._reset_episode()
-                elif mtype == "state":
-                    if self.state is not None:
-                        self.state.update_state(msg)
-                        await self._step()
-                elif mtype == "error":
-                    print(f"[{self.name}] 服务器拒绝：{msg.get('message')}")
-                    return
-                elif mtype == "game_over":
-                    self._in_game = False
-                    self._terminal(msg.get("ranking") or [])
-                    self.episodes_done += 1
-                    if self.verbose:
-                        print(f"[{self.name}] 第 {self.episodes_done} 局结束，"
-                              f"回合奖励 {self.last_reward:.2f}")
-                    if self.on_episode is not None:
+            try:
+                async for raw in ws:
+                    await self._handle(raw, ws)
+            except ConnectionClosed as e:
+                if self.max_episodes is not None and self.episodes_done >= self.max_episodes:
+                    return  # 正常跑完全部对局
+                # 对端直接关闭连接（无 close 帧）：优雅收尾，不把异常抛给调用方
+                print(f"[{self.name}] 连接断开：{e}")
+                self._aborted = True
+                self._in_game = False
+                if self._pending is not None and self.on_episode is not None:
+                    self._terminal([])
+                    if self.rollout:
                         self.on_episode(self, self.rollout)
                     self.rollout = []
-                    if self.is_host and (self.max_episodes is None
-                                          or self.episodes_done < self.max_episodes):
-                        # 训练时自动重新开局（错过 lobby_state 也会兜底重开）
-                        asyncio.create_task(self._ensure_restart(ws))
-                    if self.max_episodes is not None and self.episodes_done >= self.max_episodes:
-                        break
+            except asyncio.CancelledError:
+                raise
 
+    async def _handle(self, raw: Any, ws) -> None:
+        """处理一条服务器消息（join/lobby/game_start/state/game_over/error）。"""
+        msg = json.loads(raw)
+        mtype = msg.get("type")
+        if mtype == "welcome":
+            self.player_id = msg.get("player_id")
+            self.is_host = self.is_host or bool(msg.get("is_host"))
+        elif mtype == "lobby_state":
+            if self.is_host and msg.get("status") in ("lobby", "waiting"):
+                players = msg.get("players") or []
+                if len(players) >= self.target_count:
+                    await self._send_start(ws)
+        elif mtype == "game_start":
+            self._in_game = True
+            self.state = GameState(msg["map"], msg.get("your_ship"))
+            self.own_id = msg.get("your_ship")
+            self._reset_episode()
+        elif mtype == "state":
+            if self.state is not None:
+                self.state.update_state(msg)
+                await self._step()
+        elif mtype == "error":
+            print(f"[{self.name}] 服务器拒绝：{msg.get('message')}")
+            raise ConnectionClosed(None, None)  # 由 run() 统一收尾
+        elif mtype == "game_over":
+            self._in_game = False
+            self._terminal(msg.get("ranking") or [])
+            self.episodes_done += 1
+            if self.verbose:
+                print(f"[{self.name}] 第 {self.episodes_done} 局结束，"
+                      f"回合奖励 {self.last_reward:.2f}")
+            if self.on_episode is not None:
+                self.on_episode(self, self.rollout)
+            self.rollout = []
+            if self.is_host and (self.max_episodes is None
+                                  or self.episodes_done < self.max_episodes):
+                # 训练时自动重新开局（错过 lobby_state 也会兜底重开）
+                asyncio.create_task(self._ensure_restart(ws))
+            if self.max_episodes is not None and self.episodes_done >= self.max_episodes:
+                raise ConnectionClosed(None, None)  # 正常结束：结束接收循环
+
+    # ------------------------------------------------------------------
     async def _send_start(self, ws) -> None:
         """房主开局：每次随机选择冥犬难度（排除「关」），未配置时用固定难度。"""
         level = self.cerberus_level
@@ -206,18 +228,15 @@ class AIClient:
             belt = choose_belt(state, move_idx)
             if belt is not None:
                 bx, by = belt["x"], belt["y"]
-                # 目的地比当前位置更远离最近的敌人 -> 乱跑
                 if nd < 1e9:
                     nd2 = min((math.hypot(e["x"] - bx, e["y"] - by) for e in foes),
                               default=math.hypot(bx - ox, by - oy))
                     if nd2 > nd + 150:
-                        pen -= 0.03
-                # 目的地处于下次缩圈区域 -> 危险航行
+                        pen -= 0.03  # 目的地更远离敌人 -> 乱跑
                 if math.hypot(bx, by) < state.circle.get("next_radius", 0.0):
-                    pen -= 0.05
-                # 频繁更换目的地
+                    pen -= 0.05  # 驶入下次缩圈区域
                 if self._last_belt is not None and (bx, by) != self._last_belt:
-                    pen -= 0.01
+                    pen -= 0.01  # 频繁更换目的地
                 self._last_belt = (bx, by)
         else:
             self._last_belt = None
