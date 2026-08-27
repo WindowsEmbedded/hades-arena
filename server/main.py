@@ -19,6 +19,7 @@ from websockets.http11 import Response
 import game
 
 PORT = int(os.environ.get("PORT", "8765"))
+SPECTATOR_LIMIT = 20  # 观战人数上限
 
 
 if getattr(sys, "frozen", False):
@@ -68,11 +69,13 @@ class Player:
         self.shield = "none"
         self.combat_modules: list = ["", "", "", ""]  # 4 combat module slots
         self.drone_modules: list = ["", ""]  # 2 drone module slots
+        self.spectator = False  # 观战者：不占玩家名额、无 ship_id
 
 
 class Room:
     def __init__(self) -> None:
         self.players: Dict[Any, Player] = {}
+        self.spectators: Dict[Any, Player] = {}  # 观战者连接（满员开局后加入）
         self.next_pid = 1
         self.target_count = 5
         self.cerberus_level = "off"
@@ -108,13 +111,14 @@ async def _send(ws, obj: Dict[str, Any]) -> None:
 
 async def broadcast(obj: Dict[str, Any]) -> None:
     dead = []
-    for ws, player in list(room.players.items()):
+    for ws, _player in list(room.players.items()) + list(room.spectators.items()):
         try:
             await _send(ws, obj)
         except Exception:
             dead.append(ws)
     for ws in dead:
         room.players.pop(ws, None)
+        room.spectators.pop(ws, None)
 
 
 def lobby_payload() -> Dict[str, Any]:
@@ -125,6 +129,7 @@ def lobby_payload() -> Dict[str, Any]:
         "target_count": room.target_count,
         "cerberus_level": room.cerberus_level,
         "host_id": host_player.id if host_player is not None else None,
+        "spectator_count": len(room.spectators),
         "players": [
             {
                 "id": p.id,
@@ -144,6 +149,34 @@ async def broadcast_lobby() -> None:
     await broadcast(lobby_payload())
 
 
+async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) -> None:
+    """给单个连接补发对局开始消息（观战者在开局后加入时使用）。"""
+    g = room.game
+    if g is None:
+        return
+    ship = g.ships.get(ship_id) if ship_id else None
+    await _send(ws, {
+        "type": "game_start",
+        "map": g.map_info(),
+        "your_ship": ship_id,
+        "spectator": spectator,
+        "match_duration": game.MATCH_SECONDS,
+        "players": [
+            {
+                "id": s.player_id,
+                "name": s.name,
+                "weapon": s.weapon,
+                "color": s.color,
+            }
+            for s in g.ships.values() if s.player_id != 0
+        ],
+        "you": {
+            "id": 0 if spectator else None,
+            "color": ship.color if ship else None,
+        },
+    })
+
+
 def start_game() -> None:
     players = list(room.players.values())
     room.game = game.Game(players, cerberus_level=room.cerberus_level)
@@ -159,26 +192,7 @@ async def game_loop() -> None:
     assert g is not None
     try:
         for p in room.players.values():
-            ship = g.ships.get(p.ship_id or "")
-            await _send(p.ws, {
-                "type": "game_start",
-                "map": g.map_info(),
-                "your_ship": p.ship_id,
-                "match_duration": game.MATCH_SECONDS,
-                "players": [
-                    {
-                        "id": s.player_id,
-                        "name": s.name,
-                        "weapon": s.weapon,
-                        "color": s.color,
-                    }
-                    for s in g.ships.values() if s.player_id != 0
-                ],
-                "you": {
-                    "id": p.id,
-                    "color": ship.color if ship else None,
-                },
-            })
+            await _send_game_start(p.ws, p.ship_id, spectator=False)
         while not g.over:
             while not room.queue.empty():
                 player, msg = room.queue.get_nowait()
@@ -228,14 +242,15 @@ async def game_loop() -> None:
                     g.cancel_leap(player.ship_id)
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
-            if not room.players:
-                break
+            if not room.players and not room.spectators:
+                break  # 玩家全部退出后，观战者仍在则继续推进到对局结束
             await asyncio.sleep(game.TICK_DT)
         await broadcast({"type": "game_over", "ranking": g.ranking})
     except Exception:
         traceback.print_exc()
     finally:
         room.game = None
+        room.spectators.clear()  # 对局结束回到大厅，观战连接不再保留
         for p in room.players.values():
             p.ship_id = None
         room.status = "lobby"
@@ -245,8 +260,11 @@ async def game_loop() -> None:
 
 
 async def on_disconnect(ws) -> None:
+    spectator = room.spectators.pop(ws, None)
     player = room.players.pop(ws, None)
     if player is None:
+        if spectator is not None:
+            await broadcast_lobby()
         return
     if room.host_ws == ws:
         room.host_ws = next(iter(room.players), None)
@@ -273,6 +291,29 @@ async def handler(ws) -> None:
             mtype = msg.get("type")
             if mtype == "join":
                 if room.status == "playing":
+                    full = len(room.players) >= room.target_count
+                    if msg.get("spectate") and full:
+                        # 满员且开局：接受观战连接
+                        if len(room.spectators) >= SPECTATOR_LIMIT:
+                            await _send(ws, {"type": "error", "message": "观战人数已满（20）"})
+                            continue
+                        spec = Player(
+                            room.next_pid,
+                            str(msg.get("name") or f"观众{room.next_pid}")[:16],
+                            "battery", ws,
+                        )
+                        spec.spectator = True
+                        room.next_pid += 1
+                        room.spectators[ws] = spec
+                        await _send(ws, {"type": "welcome",
+                                         "player_id": spec.id,
+                                         "is_host": False,
+                                         "spectator": True})
+                        await _send_game_start(ws, None, spectator=True)
+                        continue
+                    if msg.get("spectate"):
+                        await _send(ws, {"type": "error", "message": "对战中且未满员，无法观战"})
+                        continue
                     await _send(ws, {"type": "error", "message": "对战中，暂时无法加入"})
                     continue
                 player = Player(

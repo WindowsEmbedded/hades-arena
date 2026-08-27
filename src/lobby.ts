@@ -13,6 +13,7 @@ interface LobbyState {
   cerberus_level?: string;
   host_id: number | null;
   players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; drone_modules?: string[]; host: boolean }>;
+  spectator_count?: number;
 }
 
 export class Lobby {
@@ -23,6 +24,7 @@ export class Lobby {
   private onShieldChange?: (shield: string) => void;
   private onModuleChange?: (slot: number, module: string) => void;
   private onDroneChange?: (slot: number, module: string) => void;
+  private onSpectate?: (url: string, name: string) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
@@ -31,6 +33,7 @@ export class Lobby {
   private moduleSelects: HTMLSelectElement[] = [];
   private droneSelects: HTMLSelectElement[] = [];
   private connectBtn: HTMLButtonElement;
+  private spectateBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
   private targetCount: HTMLSelectElement;
@@ -52,6 +55,7 @@ export class Lobby {
     onShieldChange?: (shield: string) => void;
     onModuleChange?: (slot: number, module: string) => void;
     onDroneChange?: (slot: number, module: string) => void;
+    onSpectate?: (url: string, name: string) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
@@ -60,6 +64,7 @@ export class Lobby {
     this.moduleSelects = [1, 2, 3, 4].map((n) => $(doc, `module${n}`));
     this.droneSelects = [1, 2].map((n) => $(doc, `drone${n}`));
     this.connectBtn = $(doc, 'connectBtn');
+    this.spectateBtn = $(doc, 'spectateBtn');
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
     this.targetCount = $(doc, 'targetCount');
@@ -74,6 +79,7 @@ export class Lobby {
     this.onShieldChange = opts.onShieldChange;
     this.onModuleChange = opts.onModuleChange;
     this.onDroneChange = opts.onDroneChange;
+    this.onSpectate = opts.onSpectate;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -156,6 +162,14 @@ export class Lobby {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
       this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
+    });
+
+    this.spectateBtn.addEventListener('click', () => {
+      const url = this.serverAddr.value.trim() || 'ws://localhost:8765';
+      const name = this.playerName.value.trim() || '玩家';
+      this.spectateBtn.disabled = true;
+      this.statusEl.textContent = '观战连接中…';
+      this.onSpectate?.(url, name);
     });
 
     this.startBtn.addEventListener('click', () => {
@@ -243,7 +257,8 @@ export class Lobby {
     }
 
     if (state.status === 'playing') {
-      this.statusEl.textContent = '对战中…';
+      const watching = state.spectator_count || 0;
+      this.statusEl.textContent = watching > 0 ? `对战中…（观战中 ${watching}）` : '对战中…';
     } else if (state.status === 'waiting') {
       this.statusEl.textContent = `等待玩家加入（${state.players.length}/${state.target_count}）…`;
     } else {
@@ -259,6 +274,7 @@ export class Lobby {
 
   setConnecting(connecting: boolean): void {
     this.connectBtn.disabled = connecting;
+    this.spectateBtn.disabled = connecting;
   }
 
   hide(): void {

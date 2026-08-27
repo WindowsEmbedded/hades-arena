@@ -326,7 +326,8 @@ export class GameScreen {
   private canvas: HTMLCanvasElement;
   private ctx: CanvasRenderingContext2D;
   private map: MapInfo;
-  private myShipId: string;
+  private myShipId: string | null;  // 观战者为 null（无己方舰船）
+  private spectator = false;
   private send: (o: unknown) => void;
   private totalPlayers: number;
   private timeLeft = 0;
@@ -426,7 +427,8 @@ export class GameScreen {
 
   constructor(doc: Document, opts: {
     map: MapInfo;
-    myShipId: string;
+    myShipId: string | null;  // 观战者为 null
+    spectator?: boolean;
     players: PlayerInfo[];
     matchDuration: number;
     send: (o: unknown) => void;
@@ -435,6 +437,7 @@ export class GameScreen {
     this.ctx = this.canvas.getContext('2d')!;
     this.map = opts.map;
     this.myShipId = opts.myShipId;
+    this.spectator = !!opts.spectator;
     this.send = opts.send;
     this.totalPlayers = opts.players.length;
     this.timeLeft = opts.matchDuration;
@@ -463,7 +466,7 @@ export class GameScreen {
     this.detailPanelEl = doc.getElementById('detailPanel') as HTMLDivElement;
     this.hintEl = doc.getElementById('hint') as HTMLDivElement;
 
-    this.inspected = { kind: 'ship', id: opts.myShipId };
+    this.inspected = opts.myShipId ? { kind: 'ship', id: opts.myShipId } : null;
 
     this.sailBtnEl.addEventListener('click', () => {
       if (this.selectMode === 'off') this.handleF2();
@@ -634,6 +637,11 @@ export class GameScreen {
     this.transform.oy = (window.innerHeight - h * scale) / 2;
   };
 
+  /** 己方舰船（观战者无己方舰船，返回 undefined）。 */
+  private myShip(): RenderShip | undefined {
+    return this.myShipId ? this.ships.get(this.myShipId) : undefined;
+  }
+
   private toScreenX(x: number): number {
     return (x - this.map.min_x) * this.transform.scale + this.transform.ox;
   }
@@ -718,7 +726,7 @@ export class GameScreen {
       }
       this.pressPos = { x: e.clientX, y: e.clientY };
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
-      const me = this.ships.get(this.myShipId);
+      const me = this.myShip();
       if (this.bondPicking) {
         let picked: RenderShip | null = null;
         for (const rs of this.ships.values()) {
@@ -860,7 +868,7 @@ export class GameScreen {
         return;
       }
       if (!belt) return;
-      const me = this.ships.get(this.myShipId);
+      const me = this.myShip();
       if (!me || !me.alive) return;
       if (me.waypoints.length === 0) {
         // destination: show the confirmation prompt and share the route
@@ -908,7 +916,7 @@ export class GameScreen {
   }
 
   private handleF2(): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive) return;
     if (this.selectMode === 'confirming' && this.pickedBelt) {
       this.confirmPicked();
@@ -921,7 +929,7 @@ export class GameScreen {
   }
 
   private confirmPicked(): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive || this.selectMode !== 'confirming' || !this.pickedBelt) return;
     this.sendCmd([[this.pickedBelt.x, this.pickedBelt.y]]);
     this.send({ type: 'pending', waypoint: null });
@@ -1015,7 +1023,7 @@ export class GameScreen {
   }
 
   private handleTeleportClick(): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive || me.teleportPhase !== 'ready') return;
     this.send({ type: 'activate_module', module: 'teleport' });
     this.teleportPicking = true;
@@ -1023,7 +1031,7 @@ export class GameScreen {
   }
 
   private handleBondClick(): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive || me.bondPhase !== 'ready') return;
     this.send({ type: 'activate_module', module: 'bond' });
     this.bondPicking = true;
@@ -1031,7 +1039,7 @@ export class GameScreen {
   }
 
   private handleRocketClick(module: string): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive || this.rocketAiming) return;
     const cd = module === 'delta_rocket' ? me.deltaCd : me.omegaCd;
     if (cd > 0) return;
@@ -1111,7 +1119,7 @@ export class GameScreen {
       this.updateSelHint();
       return;
     }
-    const meEsc = this.ships.get(this.myShipId);
+    const meEsc = this.myShip();
     if (meEsc && meEsc.alive && meEsc.teleportPhase === 'prep') {
       this.send({ type: 'cancel_teleport' });
       return;
@@ -1135,7 +1143,7 @@ export class GameScreen {
   }
 
   private removeLastAppend(): void {
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || me.waypoints.length <= 1) return;
     // remove the last appended waypoint (destination stays locked)
     this.sendCmd(me.waypoints.slice(0, -1));
@@ -1234,6 +1242,7 @@ export class GameScreen {
   }
 
   private sendCmd(waypoints: Array<[number, number]>): void {
+    if (!this.myShipId) return;  // 观战者无己方舰船，不能移动
     this.send({ type: 'cmd', ship_id: this.myShipId, waypoints });
   }
 
@@ -1679,7 +1688,7 @@ export class GameScreen {
     }
     if (this.detailMode) this.updateDetailPanel();
     // sail/confirm only apply to the own ship
-    const showingOwnShip = shown.kind === 'ship' && shown.ship.id === this.myShipId;
+    const showingOwnShip = !this.spectator && shown.kind === 'ship' && shown.ship.id === this.myShipId;
     this.sailBtnEl.style.visibility = showingOwnShip ? 'visible' : 'hidden';
     this.confirmRowEl.style.display = this.selectMode === 'confirming' && showingOwnShip ? 'flex' : 'none';
     // module icons follow the shown target (hidden for missiles)
@@ -2133,7 +2142,7 @@ export class GameScreen {
     }
     // teleport target picking: always show the own ship's radius
     if (this.teleportPicking) {
-      const me = this.ships.get(this.myShipId);
+      const me = this.myShip();
       if (me && me.alive) {
         const tr = (COMBAT_MODULES.teleport.range || 1400) * this.transform.scale;
         ctx.beginPath();
@@ -2214,7 +2223,7 @@ export class GameScreen {
       panel.hidden = false;
       return;
     }
-    const ship = shown?.kind === 'ship' ? shown.ship : this.ships.get(this.myShipId);
+    const ship = shown?.kind === 'ship' ? shown.ship : this.myShip();
     if (ship && ship.droneType) {
       const dc = DRONE_MODULES[ship.droneType];
       title.textContent = `无人机 · ${dc?.label || ship.droneType}`;
@@ -2412,7 +2421,7 @@ export class GameScreen {
     }
     // rocket aiming: show the range circle for the module being aimed
     if (this.rocketAiming) {
-      const me = this.ships.get(this.myShipId);
+      const me = this.myShip();
       const cfg = COMBAT_MODULES[this.rocketAiming];
       if (me && me.alive && cfg && cfg.range) {
         const r = cfg.range * scale;
@@ -2454,7 +2463,7 @@ export class GameScreen {
     }
 
     // destination preview for own ship
-    const me = this.ships.get(this.myShipId);
+    const me = this.myShip();
     if (!me || !me.alive) return;
     const target = this.selectMode === 'confirming' ? this.pickedBelt : (this.dragging ? this.dragBelt : null);
     if (!target) return;

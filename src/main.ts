@@ -12,9 +12,10 @@ declare global {
 
 interface GameStartInfo {
   map: MapInfo;
-  your_ship: string;
+  your_ship: string | null;  // 观战者为 null
   match_duration: number;
   players: Array<{ id: number; name: string; weapon: string; color: string }>;
+  spectator?: boolean;
 }
 
 const params = new URLSearchParams(location.search);
@@ -38,18 +39,14 @@ const lobby = new Lobby(document, {
   defaultWeapon: params.get('weapon') || 'battery',
   defaultShield: params.get('shield') || 'none',
   onConnect: (url, name, weapon, shield, modules, drones) => {
-    conn = new Connection(url);
-    conn.onOpen = () => {
+    openConnection(url, () => {
       conn!.send({ type: 'join', name, weapon, shield, combat_modules: modules || [], drone_modules: drones || [] });
-    };
-    conn.onClose = () => {
-      lobby.setConnecting(false);
-      if (!game) lobby.setStatus('连接已断开');
-    };
-    conn.onError = () => {
-      lobby.setStatus('无法连接服务器，请确认服务已启动');
-    };
-    conn.onMessage = handleMessage;
+    });
+  },
+  onSpectate: (url, name) => {
+    openConnection(url, () => {
+      conn!.send({ type: 'join', name, spectate: true });
+    });
   },
   onStart: (count, cerberusLevel) => conn?.send({ type: 'start', player_count: count, cerberus_level: cerberusLevel }),
   onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
@@ -58,6 +55,19 @@ const lobby = new Lobby(document, {
   onDroneChange: (slot, module) => conn?.send({ type: 'set_drone_module', slot, module }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
+
+function openConnection(url: string, onOpenSend: () => void): void {
+  conn = new Connection(url);
+  conn.onOpen = onOpenSend;
+  conn.onClose = () => {
+    lobby.setConnecting(false);
+    if (!game) lobby.setStatus('连接已断开');
+  };
+  conn.onError = () => {
+    lobby.setStatus('无法连接服务器，请确认服务已启动');
+  };
+  conn.onMessage = handleMessage;
+}
 
 function handleMessage(raw: unknown): void {
   const msg = raw as Record<string, unknown>;
@@ -89,6 +99,11 @@ function handleMessage(raw: unknown): void {
       gameOverShown = true;
       break;
     }
+    case 'error':
+      // 例如「对战中，暂时无法加入」「观战人数已满」等提示
+      lobby.setStatus(String(msg.message || '服务器错误'));
+      conn?.close();
+      break;
     default:
       break;
   }
@@ -99,7 +114,8 @@ function startGame(info: GameStartInfo): void {
   lobby.hide();
   game = new GameScreen(document, {
     map: info.map,
-    myShipId: info.your_ship,
+    myShipId: info.your_ship,  // 观战者为 null：无己方舰船视角
+    spectator: !!info.spectator,
     players: info.players,
     matchDuration: info.match_duration,
     send: (o) => conn?.send(o),
