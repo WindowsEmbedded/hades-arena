@@ -96,7 +96,7 @@ class AIClient:
     async def run(self) -> None:
         """连接并游玩；max_episodes 达到或连接断开后返回。"""
         async with websockets.connect(self.url, max_queue=512,
-                                      ping_interval=20, ping_timeout=20) as ws:
+                                      ping_interval=30, ping_timeout=90) as ws:
             self.ws = ws
             await ws.send(json.dumps({
                 "type": "join",

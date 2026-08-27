@@ -12,6 +12,10 @@ from tensorflow.keras import layers
 
 from .actions import MODULE_OBS_INDEX, N_MODULE
 
+# 训练与本地服务器同机运行：限制 TF 线程数，避免占满 CPU 导致服务器回 pong 超时断连
+tf.config.threading.set_intra_op_parallelism_threads(4)
+tf.config.threading.set_inter_op_parallelism_threads(2)
+
 
 class ActorCritic:
     """共享策略：obs -> (移动头 logits, 模组头 logits, value)。
