@@ -1,7 +1,8 @@
 """观测编码：把服务器快照编码为固定长度归一化向量（顺序固定，供策略网络使用）。
 
-观测维度 = 237：
-  自身 30 + 敌人 7*6 + 无人机 8*6 + 导弹 8*5 + 最近小行星带 24*3 + 毒圈 5
+观测维度 = 259：
+  自身 52（含 14 个战斗模组装备标志 + 8 个无人机装备标志）
+  + 敌人 7*6 + 无人机 8*6 + 导弹 8*5 + 最近小行星带 24*3 + 毒圈 5
 """
 from __future__ import annotations
 
@@ -10,11 +11,26 @@ from typing import Any, Dict, List, Optional
 
 import numpy as np
 
-OBS_DIM = 237
+OBS_DIM = 259
 ENEMY_SLOTS = 7
 DRONE_SLOTS = 8
 MISSILE_SLOTS = 8
 BELT_SLOTS = 24
+
+# 战斗模组顺序（与服务器 COMBAT_MODULE_KEYS 一致，用于装备标志位）
+COMBAT_MODULE_ORDER = [
+    "emp", "solitude", "fortify", "teleport", "amplifier", "destiny",
+    "barrier", "vengeance", "bond", "delta_rocket", "omega_rocket",
+    "suspend", "remote_bomb", "leap",
+]
+# 无人机顺序（与服务器 DRONE_MODULE_KEYS 一致）
+DRONE_MODULE_ORDER = [
+    "repair", "decoy", "rocket", "chain_ray_turret", "laser_turret",
+    "drone_squad", "delta_drones", "cerb_drone",
+]
+# 装备标志位在观测中的起始位置
+OBS_COMBAT_FLAG0 = 30
+OBS_DRONE_FLAG0 = 44
 
 # 主要玩家武器 -> id（未知武器记 0）
 WEAPON_IDS = {
@@ -46,7 +62,6 @@ class GameState:
         self.max_x = float(map_info["max_x"])
         self.min_y = float(map_info["min_y"])
         self.max_y = float(map_info["max_y"])
-        # 地图尺度：坐标归一化除数
         self.scale = max(self.max_x - self.min_x, self.max_y - self.min_y) or 1.0
         self.belts: List[Dict[str, Any]] = list(map_info.get("belts", []))
         self.ships: Dict[str, Dict[str, Any]] = {}
@@ -119,24 +134,31 @@ class GameState:
             o[28] = _clip(own.get("damage_mult", 1) / 4.0)
             o[29] = SHIELD_IDS.get(own.get("shield", "none"), 0) / 8.0
 
+            # 30..43 战斗模组装备标志；44..51 无人机装备标志
+            combat = own.get("combat_modules") or []
+            for i, key in enumerate(COMBAT_MODULE_ORDER):
+                o[OBS_COMBAT_FLAG0 + i] = 1.0 if key in combat else 0.0
+            drone_eq = own.get("drone_modules") or []
+            for i, key in enumerate(DRONE_MODULE_ORDER):
+                o[OBS_DRONE_FLAG0 + i] = 1.0 if key in drone_eq else 0.0
+
+        ox, oy = (own["x"], own["y"]) if own else (0.0, 0.0)
+
         # 敌人
-        p = 30
+        p = OBS_COMBAT_FLAG0 + len(COMBAT_MODULE_ORDER) + len(DRONE_MODULE_ORDER)  # 52
         for i, e in enumerate(sorted(self.enemies(),
-                                      key=lambda s: (s["x"] - (own["x"] if own else 0)) ** 2
-                                                    + (s["y"] - (own["y"] if own else 0)) ** 2)[:ENEMY_SLOTS]):
+                                      key=lambda s: (s["x"] - ox) ** 2 + (s["y"] - oy) ** 2)[:ENEMY_SLOTS]):
             base = p + i * 6
             o[base] = 1.0 if e.get("alive") else 0.0
             if e.get("alive"):
-                o[base + 1] = _clip((e["x"] - (own["x"] if own else 0)) / self.scale + 0.5)
-                o[base + 2] = _clip((e["y"] - (own["y"] if own else 0)) / self.scale + 0.5)
+                o[base + 1] = _clip((e["x"] - ox) / self.scale + 0.5)
+                o[base + 2] = _clip((e["y"] - oy) / self.scale + 0.5)
                 o[base + 3] = _clip(e.get("hp", 0) / max(e.get("max_hp", 1), 1))
                 o[base + 4] = WEAPON_IDS.get(e.get("weapon", ""), 0) / 10.0
-                o[base + 5] = _clip(math.hypot(e["x"] - (own["x"] if own else 0),
-                                               e["y"] - (own["y"] if own else 0)) / self.scale)
+                o[base + 5] = _clip(math.hypot(e["x"] - ox, e["y"] - oy) / self.scale)
         p += ENEMY_SLOTS * 6
 
         # 无人机
-        ox, oy = (own["x"], own["y"]) if own else (0.0, 0.0)
         for i, d in enumerate(self.drones()[:DRONE_SLOTS]):
             base = p + i * 6
             o[base] = 1.0 if d.get("alive") else 0.0

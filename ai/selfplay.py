@@ -17,6 +17,7 @@ SERVER_MAIN = ROOT / "server" / "main.py"
 
 from .actions import N_MODULE, N_MOVE
 from .client import AIClient
+from .loadout import load_loadout
 from .policy import ActorCritic
 from .ppo import ppo_update
 from .state import OBS_DIM
@@ -31,6 +32,7 @@ def parse_args() -> argparse.Namespace:
                    help="对局时长（通过 HS_MATCH_SECONDS 传给服务器，训练用短局）")
     p.add_argument("--update-every", type=int, default=1, help="每几局做一次 PPO 更新")
     p.add_argument("--checkpoint", default="ai/checkpoints/policy", help="权重保存路径")
+    p.add_argument("--loadout", default=None, help="模组配置文件（默认 ai/loadout.json，全部 AI 共用）")
     p.add_argument("--load", default=None, help="从已有权重继续训练")
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--gamma", type=float, default=0.99)
@@ -53,11 +55,13 @@ async def main() -> None:
             print(f"已加载权重 {args.load}")
 
         url = f"ws://127.0.0.1:{args.port}"
+        loadout = load_loadout(args.loadout)
+        print(f"AI 模组配置（全部玩家共用）: {loadout}")
         rollouts: list = []  # 待训练的轨迹（list of rollout lists）
         clients: list = []
         for i in range(args.num_players):
             c = AIClient(
-                url, f"AI-{i + 1}", policy,
+                url, f"AI-{i + 1}", policy, loadout=loadout,
                 is_host=(i == 0), target_count=args.num_players,
                 cerberus_choices=("very_low", "low", "mid", "high"),  # 房主每局随机冥犬难度（不含关）
                 max_episodes=args.episodes,

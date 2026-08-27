@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
+const fs = require('fs');
 const path = require('path');
 
 let testCounter = 1;
@@ -21,6 +22,13 @@ function createWindow(query = {}) {
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // no menu bar: Alt must reach the game page
   createWindow();
+});
+
+ipcMain.handle('save-loadout', async (_event, payload) => {
+  const target = path.join(__dirname, '..', 'ai', 'loadout.json');
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, JSON.stringify(payload, null, 2), 'utf8');
+  return { ok: true, path: target };
 });
 
 ipcMain.on('open-test-window', (_event, opts) => {

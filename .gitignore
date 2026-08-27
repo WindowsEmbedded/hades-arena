@@ -9,3 +9,4 @@ tmp/
 build/
 img/icon-*.png
 ai/checkpoints/
+ai/loadout.json

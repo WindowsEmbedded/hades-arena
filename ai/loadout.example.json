@@ -1,0 +1,6 @@
+{
+  "weapon": "mass_battery",
+  "shield": "alpha",
+  "combat_modules": ["teleport", "emp", "suspend", ""],
+  "drone_modules": ["repair", ""]
+}

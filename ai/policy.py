@@ -10,6 +10,8 @@ import tensorflow as tf
 from tensorflow import keras
 from tensorflow.keras import layers
 
+from .actions import MODULE_OBS_INDEX, N_MODULE
+
 
 class ActorCritic:
     """共享策略：obs -> (移动头 logits, 模组头 logits, value)。
@@ -26,6 +28,20 @@ class ActorCritic:
         x = layers.Dense(hidden, activation="relu")(x)
         move_logits = layers.Dense(n_move, name="move")(x)
         mod_logits = layers.Dense(n_module, name="module")(x)
+        if n_module == len(MODULE_OBS_INDEX):
+            # 按观测中的装备标志掩蔽不可用的模组动作（act 与 log_probs 共用同一掩码）
+            def _apply_mask(ins):
+                obs, logits = ins
+                parts = []
+                for i, flag_idx in enumerate(MODULE_OBS_INDEX):
+                    if flag_idx is None:
+                        parts.append(tf.ones_like(logits[:, i:i + 1]))
+                    else:
+                        parts.append(tf.cast(obs[:, flag_idx:flag_idx + 1] > 1e-3,
+                                             tf.float32))
+                mask = tf.concat(parts, axis=1)
+                return tf.where(mask > 0.5, logits, -1e9 * tf.ones_like(logits))
+            mod_logits = layers.Lambda(lambda ins: _apply_mask(ins))([inp, mod_logits])
         value = layers.Dense(1, name="value")(x)
         self.model = keras.Model(inp, [move_logits, mod_logits, value])
         self.obs_dim = obs_dim

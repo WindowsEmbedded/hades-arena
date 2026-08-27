@@ -10,9 +10,25 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 import websockets
 
-from .actions import (MOD_EMP, MOD_REPAIR, MOD_SHIELD, MOD_SUSPEND, MOD_TELEPORT,
-                      MOVE_HOLD, choose_belt, plan_messages)
+from .actions import (DRONE_REPAIR, MOD_AMPLIFIER, MOD_BARRIER, MOD_BOND,
+                      MOD_DELTA_ROCKET, MOD_DESTINY, MOD_EMP, MOD_FORTIFY, MOD_LEAP,
+                      MOD_OMEGA_ROCKET, MOD_REMOTE_BOMB, MOD_SHIELD, MOD_SUSPEND,
+                      MOD_TELEPORT, MOVE_HOLD, choose_belt, plan_messages)
 from .state import GameState
+
+# 按模组射程的浪费惩罚：附近无敌人时使用 -> 扣分
+_COMBAT_RANGE_PEN = {
+    MOD_EMP: (120.0, 0.05),
+    MOD_FORTIFY: (120.0, 0.05),
+    MOD_AMPLIFIER: (130.0, 0.05),
+    MOD_BARRIER: (220.0, 0.05),
+    MOD_BOND: (280.0, 0.05),
+    MOD_DELTA_ROCKET: (600.0, 0.04),
+    MOD_OMEGA_ROCKET: (1000.0, 0.04),
+    MOD_SUSPEND: (240.0, 0.05),
+    MOD_REMOTE_BOMB: (250.0, 0.05),
+    MOD_DESTINY: (500.0, 0.05),
+}
 
 # 轨迹条目: (obs, move, module, (logp_move, logp_module), value, reward, done)
 RolloutEntry = Tuple[np.ndarray, int, int, Tuple[float, float], float, float, bool]
@@ -26,6 +42,7 @@ class AIClient:
         url: str,
         name: str,
         policy: Any,
+        loadout: Optional[Dict[str, Any]] = None,
         weapon: str = "battery",
         shield: str = "alpha",
         combat_modules: Sequence[str] = ("teleport", "emp", "suspend", ""),
@@ -42,6 +59,11 @@ class AIClient:
         self.url = url
         self.name = name
         self.policy = policy
+        if loadout:
+            weapon = loadout.get("weapon", weapon)
+            shield = loadout.get("shield", shield)
+            combat_modules = loadout.get("combat_modules", combat_modules)
+            drone_modules = loadout.get("drone_modules", drone_modules)
         self.weapon = weapon
         self.shield = shield
         self.combat_modules = list(combat_modules)
@@ -214,15 +236,21 @@ class AIClient:
                     bd = math.hypot(belt["x"] - ox, belt["y"] - oy)
                     if bd < 200:
                         pen -= 0.03  # 传送距离过短
-        elif module_idx == MOD_EMP and "activate_module" in executed:
-            if nd > 120:
-                pen -= 0.05  # EMP 射程外空放
-        elif module_idx == MOD_REPAIR and "activate_drone" in executed:
+        elif module_idx == MOD_LEAP and "activate_module" in executed:
+            # 信仰之跃需要友方（本作即己方无人机）交战中，没有己方无人机视为浪费
+            if not any(d.get("alive") and d.get("drone_owner") == self.own_id
+                       for d in state.drones()):
+                pen -= 0.05
+        elif "activate_module" in executed and module_idx in _COMBAT_RANGE_PEN:
+            rng, pn = _COMBAT_RANGE_PEN[module_idx]
+            if nd > rng:
+                pen -= pn  # 敌人超出该模组射程时空放
+        elif module_idx == DRONE_REPAIR and "activate_drone" in executed:
             if hp_ratio > 0.95:
                 pen -= 0.05  # 满血放维修无人机
-        elif module_idx == MOD_SUSPEND and "activate_module" in executed:
-            if nd > 240:
-                pen -= 0.05  # 放缓时间射程外空放
+        elif "activate_drone" in executed:
+            if nd > 300:
+                pen -= 0.03  # 附近没有敌人时部署无人机
         return pen
 
     def _tick_reward(self) -> float:
