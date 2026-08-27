@@ -30,6 +30,8 @@ python -m ai.selfplay --num-players 4 --episodes 20 --match-seconds 60 --checkpo
 ```
 
 - 自动以子进程启动本地服务器（端口 8777，可用 `--port` 改），接入 N 个 AI 玩家（房主自动开局）。
+- **自动重新开局**：每局结束服务器回到大厅，房主自动开始下一局（错过 lobby_state 时 1.5s 兜底重开）。
+- **随机冥犬难度**：房主每局从 very_low/low/mid/high 中随机选择（不会选「关」），增加训练多样性。
 - 每局结束收集轨迹 → 每 `--update-every` 局做一次 PPO 更新 → 保存权重。
 - `HS_MATCH_SECONDS` 让服务器支持短局，加快训练；参数（lr/gamma/lam/ent-coef）见 `python -m ai.selfplay --help`。
 

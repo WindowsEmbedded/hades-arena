@@ -59,8 +59,10 @@ async def main() -> None:
             c = AIClient(
                 url, f"AI-{i + 1}", policy,
                 is_host=(i == 0), target_count=args.num_players,
+                cerberus_choices=("very_low", "low", "mid", "high"),  # 房主每局随机冥犬难度（不含关）
                 max_episodes=args.episodes,
                 on_episode=lambda _c, rl: rollouts.append(rl),
+                verbose=True,
                 seed=args.seed + i,
             )
             clients.append(c)

@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import random
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -32,6 +33,7 @@ class AIClient:
         is_host: bool = False,
         target_count: int = 5,
         cerberus_level: str = "off",
+        cerberus_choices: Sequence[str] = (),  # 非空时房主每局从这些难度里随机选（不含「关」）
         max_episodes: Optional[int] = None,
         on_episode: Optional[Callable[["AIClient", List[RolloutEntry]], None]] = None,
         verbose: bool = False,
@@ -47,6 +49,7 @@ class AIClient:
         self.is_host = is_host
         self.target_count = target_count
         self.cerberus_level = cerberus_level
+        self.cerberus_choices = list(cerberus_choices)
         self.max_episodes = max_episodes
         self.on_episode = on_episode
         self.verbose = verbose
@@ -56,6 +59,7 @@ class AIClient:
         self.own_id: Optional[str] = None
         self.state: Optional[GameState] = None
         self.episodes_done = 0
+        self._in_game = False  # 是否已收到 game_start（用于自动重开判断）
         self.rollout: List[RolloutEntry] = []
         # (obs, move, module, (logp_move, logp_module), value, action_pen)
         self._pending: Optional[Tuple[np.ndarray, int, int, Tuple[float, float], float, float]] = None
@@ -87,12 +91,9 @@ class AIClient:
                     if self.is_host and msg.get("status") in ("lobby", "waiting"):
                         players = msg.get("players") or []
                         if len(players) >= self.target_count:
-                            await ws.send(json.dumps({
-                                "type": "start",
-                                "player_count": self.target_count,
-                                "cerberus_level": self.cerberus_level,
-                            }))
+                            await self._send_start(ws)
                 elif mtype == "game_start":
+                    self._in_game = True
                     self.state = GameState(msg["map"], msg.get("your_ship"))
                     self.own_id = msg.get("your_ship")
                     self._reset_episode()
@@ -104,6 +105,7 @@ class AIClient:
                     print(f"[{self.name}] 服务器拒绝：{msg.get('message')}")
                     return
                 elif mtype == "game_over":
+                    self._in_game = False
                     self._terminal(msg.get("ranking") or [])
                     self.episodes_done += 1
                     if self.verbose:
@@ -112,8 +114,31 @@ class AIClient:
                     if self.on_episode is not None:
                         self.on_episode(self, self.rollout)
                     self.rollout = []
+                    if self.is_host and (self.max_episodes is None
+                                          or self.episodes_done < self.max_episodes):
+                        # 训练时自动重新开局（错过 lobby_state 也会兜底重开）
+                        asyncio.create_task(self._ensure_restart(ws))
                     if self.max_episodes is not None and self.episodes_done >= self.max_episodes:
                         break
+
+    async def _send_start(self, ws) -> None:
+        """房主开局：每次随机选择冥犬难度（排除「关」），未配置时用固定难度。"""
+        level = self.cerberus_level
+        if self.cerberus_choices:
+            level = random.choice(self.cerberus_choices)
+        if self.verbose:
+            print(f"[{self.name}] 房主开局 target={self.target_count} 冥犬={level}")
+        await ws.send(json.dumps({
+            "type": "start",
+            "player_count": self.target_count,
+            "cerberus_level": level,
+        }))
+
+    async def _ensure_restart(self, ws) -> None:
+        """对局结束后兜底重开：若一段时间仍未收到新的 game_start 则再发一次 start。"""
+        await asyncio.sleep(1.5)
+        if not self._in_game:
+            await self._send_start(ws)
 
     # ------------------------------------------------------------------
     def _reset_episode(self) -> None:
