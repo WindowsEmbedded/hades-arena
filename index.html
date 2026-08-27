@@ -18,42 +18,60 @@
       color: #dbe4f3;
       font-family: "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
     }
+    :root {
+      /* 大厅自适应尺寸：随窗口宽高按比例伸缩（resize 时自动生效） */
+      --lobby-w: clamp(380px, 32vw, 560px);
+      --lobby-fs-title: clamp(18px, 2.4vh, 26px);
+      --lobby-fs-sub: clamp(11px, 1.5vh, 14px);
+      --lobby-fs-label: clamp(11px, 1.5vh, 13px);
+      --lobby-fs-input: clamp(13px, 1.8vh, 16px);
+      --lobby-fs-btn: clamp(13px, 1.8vh, 16px);
+      --lobby-fs-status: clamp(12px, 1.6vh, 15px);
+      --lobby-fs-list: clamp(12px, 1.6vh, 14px);
+      --lobby-pad-panel: clamp(16px, 2.6vh, 28px);
+      --lobby-pad-input: clamp(7px, 1.0vh, 11px);
+      --lobby-pad-btn: clamp(8px, 1.2vh, 12px);
+      --lobby-gap-field: clamp(8px, 1.2vh, 14px);
+    }
     #lobby {
       height: 100%;
-      display: flex; align-items: center; justify-content: center;
+      display: flex;
+      overflow-y: auto;  /* 窗口过矮时允许滚动 */
+      padding: clamp(10px, 1.5vh, 20px);
     }
     .panel {
-      width: 420px;
+      width: var(--lobby-w);
+      margin: auto;  /* 双向居中；内容超高时可正常滚动而不被裁剪顶部 */
       background: #131a2e;
       border: 1px solid #26334f;
       border-radius: 10px;
-      padding: 24px;
+      padding: var(--lobby-pad-panel);
       box-shadow: 0 8px 30px rgba(0,0,0,.4);
     }
-    .panel h1 { font-size: 20px; margin-bottom: 4px; }
-    .panel .sub { color: #8294b8; font-size: 12px; margin-bottom: 18px; }
-    .field { margin-bottom: 14px; }
-    .field label { display: block; font-size: 12px; color: #9fb0d0; margin-bottom: 5px; }
+    .panel h1 { font-size: var(--lobby-fs-title); margin-bottom: 4px; }
+    .panel .sub { color: #8294b8; font-size: var(--lobby-fs-sub); margin-bottom: var(--lobby-gap-field); }
+    .field { margin-bottom: var(--lobby-gap-field); }
+    .field label { display: block; font-size: var(--lobby-fs-label); color: #9fb0d0; margin-bottom: 4px; }
     .field input, .field select {
-      width: 100%; padding: 8px 10px; border-radius: 6px;
-      border: 1px solid #2d3c5e; background: #0e1526; color: #dbe4f3; font-size: 14px;
+      width: 100%; padding: var(--lobby-pad-input) 10px; border-radius: 6px;
+      border: 1px solid #2d3c5e; background: #0e1526; color: #dbe4f3; font-size: var(--lobby-fs-input);
     }
     .row { display: flex; gap: 10px; }
     .row .field { flex: 1; }
     button {
-      width: 100%; padding: 10px; border: none; border-radius: 6px;
-      background: #3b82f6; color: #fff; font-size: 14px; cursor: pointer;
+      width: 100%; padding: var(--lobby-pad-btn) 10px; border: none; border-radius: 6px;
+      background: #3b82f6; color: #fff; font-size: var(--lobby-fs-btn); cursor: pointer;
     }
     button:hover { background: #4f8ffa; }
     button.secondary { background: #1f2b44; margin-top: 8px; }
     button.secondary:hover { background: #2a3a5c; }
     button:disabled { opacity: .5; cursor: not-allowed; }
-    #status { font-size: 13px; margin: 12px 0; min-height: 18px; color: #f5c86b; }
+    #status { font-size: var(--lobby-fs-status); margin: 12px 0; min-height: 18px; color: #f5c86b; }
     #playerList { list-style: none; margin-top: 6px; }
     #playerList li {
       display: flex; align-items: center; gap: 8px;
       padding: 6px 8px; border-radius: 6px; background: #0e1526;
-      margin-bottom: 6px; font-size: 13px;
+      margin-bottom: 6px; font-size: var(--lobby-fs-list);
     }
     .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
     .tag { margin-left: auto; font-size: 11px; color: #8294b8; }
