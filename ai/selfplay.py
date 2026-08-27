@@ -30,6 +30,8 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--episodes", type=int, default=20, help="每个 AI 玩的局数")
     p.add_argument("--match-seconds", type=float, default=60.0,
                    help="对局时长（通过 HS_MATCH_SECONDS 传给服务器，训练用短局）")
+    p.add_argument("--rings", type=int, default=3, choices=[0, 1, 2, 3],
+                   help="地图大小（星区圈数 0-3，通过 HS_MAP_RINGS 传给服务器）")
     p.add_argument("--update-every", type=int, default=1, help="每几局做一次 PPO 更新")
     p.add_argument("--checkpoint", default="ai/checkpoints/policy", help="权重保存路径")
     p.add_argument("--loadout", default=None, help="模组配置文件（默认 ai/loadout.json，全部 AI 共用）")
@@ -44,8 +46,11 @@ def parse_args() -> argparse.Namespace:
 
 async def main() -> None:
     args = parse_args()
-    env = dict(os.environ, PORT=str(args.port), HS_MATCH_SECONDS=str(args.match_seconds))
-    print(f"启动本地服务器 {SERVER_MAIN} port={args.port} 对局={args.match_seconds}s")
+    env = dict(os.environ, PORT=str(args.port),
+              HS_MATCH_SECONDS=str(args.match_seconds),
+              HS_MAP_RINGS=str(args.rings))
+    print(f"启动本地服务器 {SERVER_MAIN} port={args.port} 对局={args.match_seconds}s "
+          f"地图圈数={args.rings}")
     proc = subprocess.Popen([sys.executable, str(SERVER_MAIN)], env=env)
     try:
         await asyncio.sleep(1.5)
