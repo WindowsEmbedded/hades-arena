@@ -48,7 +48,11 @@ python -m ai.selfplay --num-players 4 --episodes 20 --match-seconds 60 --rings 3
 - **地图大小**：`--rings 0-3` 选择星区圈数（通过 `HS_MAP_RINGS` 传给服务器），训练可覆盖不同地图。
 - **自动重新开局**：每局结束服务器回到大厅，房主自动开始下一局（错过 lobby_state 时 1.5s 兜底重开）。
 - **随机冥犬难度**：房主每局从 very_low/low/mid/high 中随机选择（不会选「关」），增加训练多样性。
-- 每局结束收集轨迹 → 每 `--update-every` 局做一次 PPO 更新 → 保存权重。
+- 每局结束收集轨迹 → 每 `--update-every` 局做一次 PPO 更新 → 保存增量权重（`--checkpoint`，始终为 `.weights.h5`）。
+- **自定义最终模型输出**：训练结束时用 `--output <路径>` 保存最终模型（默认等于 `--checkpoint`），`--format weights|savedmodel` 选择格式（默认 `weights`）。
+  - `weights`：仅保存权重，输出为 `路径.weights.h5`，加载用 `python -m ai.run_ai --load <路径>`。
+  - `savedmodel`：保存完整模型（含自定义掩码层），输出自动补 `.keras` 后缀（Keras 3 原生格式，可直接被 `policy.load` 读取）。
+  - 示例：`python -m ai.selfplay --output ai/models/final --format savedmodel` 会生成 `ai/models/final.keras`。
 - `HS_MATCH_SECONDS` 让服务器支持短局，加快训练；参数（lr/gamma/lam/ent-coef）见 `python -m ai.selfplay --help`。
 
 ## 观测与动作

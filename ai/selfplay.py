@@ -34,6 +34,10 @@ def parse_args() -> argparse.Namespace:
                    help="地图大小（星区圈数 0-3，通过 HS_MAP_RINGS 传给服务器）")
     p.add_argument("--update-every", type=int, default=1, help="每几局做一次 PPO 更新")
     p.add_argument("--checkpoint", default="ai/checkpoints/policy", help="权重保存路径")
+    p.add_argument("--output", default=None,
+                   help="训练结束时最终模型保存路径（默认取 --checkpoint，不带 .weights.h5 后缀）")
+    p.add_argument("--format", default="weights", choices=["weights", "savedmodel"],
+                   help="最终模型格式：weights=仅权重(.weights.h5)；savedmodel=完整模型(.keras 或目录)")
     p.add_argument("--loadout", default=None, help="模组配置文件（默认 ai/loadout.json，全部 AI 共用）")
     p.add_argument("--load", default=None, help="从已有权重继续训练")
     p.add_argument("--lr", type=float, default=3e-4)
@@ -111,7 +115,14 @@ async def main() -> None:
         for c, res in zip(clients, results):
             if isinstance(res, Exception) and not c._aborted:
                 print(f"[{c.name}] 异常退出：{res}")
-        print(f"训练完成：{updates} 次 PPO 更新，权重保存于 {args.checkpoint}")
+        output = args.output or args.checkpoint
+        if args.format == "weights":
+            saved = output if output.endswith(".weights.h5") else output + ".weights.h5"
+        else:
+            saved = output if output.endswith((".keras", ".h5")) else output + ".keras"
+        policy.save(output, fmt=args.format)
+        print(f"训练完成：{updates} 次 PPO 更新，最终模型已保存于 {saved}"
+              f"（格式 {args.format}，增量权重仍保存于 {args.checkpoint}）")
     finally:
         proc.terminate()
         try:
