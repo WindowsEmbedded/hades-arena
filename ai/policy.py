@@ -1,6 +1,7 @@
 """TensorFlow 策略网络：Actor-Critic（两个离散动作头 + 价值头）。"""
 from __future__ import annotations
 
+import os
 import threading
 from typing import Optional, Tuple
 
@@ -69,6 +70,9 @@ class ActorCritic:
     def save(self, path: str) -> None:
         if not path.endswith(".weights.h5"):
             path = path + ".weights.h5"
+        parent = os.path.dirname(path)
+        if parent:
+            os.makedirs(parent, exist_ok=True)  # 自动创建权重目录
         with self.lock:
             self.model.save_weights(path)
 
