@@ -95,7 +95,8 @@ class AIClient:
     # ------------------------------------------------------------------
     async def run(self) -> None:
         """连接并游玩；max_episodes 达到或连接断开后返回。"""
-        async with websockets.connect(self.url) as ws:
+        async with websockets.connect(self.url, max_queue=512,
+                                      ping_interval=20, ping_timeout=20) as ws:
             self.ws = ws
             await ws.send(json.dumps({
                 "type": "join",
@@ -204,7 +205,8 @@ class AIClient:
         if self.state is None:
             return
         obs = self.state.obs()
-        move, mod, logp, value = self.policy.act(obs)
+        # act 在线程中执行：训练更新持锁时也不阻塞接收循环，避免服务器发送阻塞/超时断连
+        move, mod, logp, value = await asyncio.to_thread(self.policy.act, obs)
         msgs = plan_messages(self.state, move, mod)
         action_pen = self._action_penalty(self.state, move, mod, msgs)
         self._pending = (obs, move, mod, logp, value, action_pen)
