@@ -72,7 +72,7 @@
   （预加载会设置 PR_SET_PTRACER_ANY，否则本机 Yama ptrace_scope=1 拒绝 gdb 附加）。
 
   ```bash
-  python tools/wine_replay_hook.py          # 自动找 PID，生成 gdb 脚本
+  python tools/wine_replay_hook.py --hardware   # 硬件断点更稳；自动找 PID 并生成 gdb 脚本
   gdb -q -p <PID> -x captures/replay/hook.py
   (gdb) continue
   # 在游戏里打开一次真实蓝星回放；结束后 gdb 按 Ctrl+C，再输入 quit
