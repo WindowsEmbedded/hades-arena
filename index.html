@@ -58,6 +58,8 @@
     }
     .row { display: flex; gap: 10px; }
     .row .field { flex: 1; }
+    .field .check { display: flex; align-items: center; gap: 8px; cursor: pointer; color: #9fb0d0; font-size: var(--lobby-fs-label); margin-top: 5px; }
+    .field .check input { width: auto; accent-color: #3b82f6; }
     button {
       width: 100%; padding: var(--lobby-pad-btn) 10px; border: none; border-radius: 6px;
       background: #3b82f6; color: #fff; font-size: var(--lobby-fs-btn); cursor: pointer;
@@ -258,6 +260,10 @@
         <div class="field">
           <label>冥犬</label>
           <select id="cerberusLevel"></select>
+        </div>
+        <div class="field">
+          <label>保存回放</label>
+          <label class="check"><input type="checkbox" id="recordReplay"><span>录制本局中立回放（供原版回放工具链）</span></label>
         </div>
         <button id="startBtn">开始对战</button>
       </div>

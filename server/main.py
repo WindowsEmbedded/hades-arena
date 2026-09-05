@@ -6,7 +6,10 @@ import json
 import mimetypes
 import os
 import posixpath
+import random
 import sys
+import time
+import uuid
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -17,6 +20,8 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
 import game
+
+import replay_rec
 
 PORT = int(os.environ.get("PORT", "8765"))
 SPECTATOR_LIMIT = 20  # 观战人数上限
@@ -84,6 +89,8 @@ class Room:
         self.game: Optional[game.Game] = None
         self.queue: asyncio.Queue = asyncio.Queue()
         self.loop_task: Optional[asyncio.Task] = None
+        self.record_replay = False  # 房主开启后本局录制中立回放
+        self.recorder: Optional[replay_rec.ReplayRecorder] = None
 
 
 room = Room()
@@ -128,6 +135,7 @@ def lobby_payload() -> Dict[str, Any]:
         "status": room.status,
         "target_count": room.target_count,
         "cerberus_level": room.cerberus_level,
+        "record_replay": room.record_replay,
         "host_id": host_player.id if host_player is not None else None,
         "spectator_count": len(room.spectators),
         "players": [
@@ -161,6 +169,7 @@ async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) 
         "your_ship": ship_id,
         "spectator": spectator,
         "match_duration": game.MATCH_SECONDS,
+        "record_replay": room.record_replay,
         "players": [
             {
                 "id": s.player_id,
@@ -179,10 +188,43 @@ async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) 
 
 def start_game() -> None:
     players = list(room.players.values())
-    room.game = game.Game(players, cerberus_level=room.cerberus_level)
     for p in players:
         p.ship_id = str(p.id)
         p.host = (p.ws == room.host_ws)
+    # 每局都注入 seed：开启录制时 seed 会写入回放，可离线精确重建整局
+    seed = random.randrange(1 << 63)
+    room.game = game.Game(players, rng=random.Random(seed),
+                          cerberus_level=room.cerberus_level)
+    room.recorder = None
+    if room.record_replay:
+        try:
+            match_id = uuid.uuid4().hex[:12]
+            meta = {
+                "seed": seed,
+                "match_id": match_id,
+                "started_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                "match_seconds": game.MATCH_SECONDS,
+                "cerberus_level": room.cerberus_level,
+                "record": True,
+                "map": room.game.map_info(),
+                "players": [
+                    {
+                        "id": p.id,
+                        "name": p.name,
+                        "weapon": p.weapon,
+                        "shield": p.shield,
+                        "combat_modules": list(p.combat_modules),
+                        "drone_modules": list(p.drone_modules),
+                        "host": p.host,
+                    }
+                    for p in players
+                ],
+            }
+            room.recorder = replay_rec.ReplayRecorder.open(match_id, meta)
+            print(f"[replay] 录制中 -> {room.recorder.path}", flush=True)
+        except Exception:
+            traceback.print_exc()
+            room.recorder = None
     room.status = "playing"
     room.loop_task = asyncio.create_task(game_loop())
 
@@ -199,6 +241,8 @@ async def game_loop() -> None:
         while not g.over:
             while not room.queue.empty():
                 player, msg = room.queue.get_nowait()
+                if room.recorder is not None:
+                    room.recorder.log_cmd(g.tick, player.ship_id, msg)
                 if msg.get("type") == "cmd" and player.ship_id:
                     g.apply_cmd(player.ship_id, msg.get("waypoints") or [])
                 elif msg.get("type") == "pending" and player.ship_id:
@@ -244,7 +288,10 @@ async def game_loop() -> None:
                 elif msg.get("type") == "cancel_leap" and player.ship_id:
                     g.cancel_leap(player.ship_id)
             g.update(game.TICK_DT)
-            await broadcast({"type": "state", **g.snapshot()})
+            snap = g.snapshot()  # 快照只取一次：广播与录制共用同一份
+            if room.recorder is not None:
+                room.recorder.log_frame(g.tick, snap)
+            await broadcast({"type": "state", **snap})
             if not room.players and not room.spectators:
                 break  # 玩家全部退出后，观战者仍在则继续推进到对局结束
             await asyncio.sleep(game.TICK_DT)
@@ -252,6 +299,13 @@ async def game_loop() -> None:
     except Exception:
         traceback.print_exc()
     finally:
+        if room.recorder is not None:
+            try:
+                room.recorder.close(g.ranking, g.tick)
+                print(f"[replay] 已保存 -> {room.recorder.path}", flush=True)
+            except Exception:
+                traceback.print_exc()
+            room.recorder = None
         room.game = None
         # 观战连接跨局保留：选择「留在对局」的观战者可在下一局继续观看；
         # 连接断开时由 on_disconnect 清理。
@@ -260,6 +314,7 @@ async def game_loop() -> None:
         room.status = "lobby"
         room.target_count = 5
         room.cerberus_level = "off"
+        room.record_replay = False
         await broadcast_lobby()
 
 
@@ -344,6 +399,11 @@ async def handler(ws) -> None:
                 await broadcast_lobby()
                 if room.status == "waiting" and len(room.players) >= room.target_count:
                     start_game()
+            elif mtype == "set_record":
+                player = room.players.get(ws)
+                if player is not None and player.host and room.status in ("lobby", "waiting"):
+                    room.record_replay = bool(msg.get("record"))
+                    await broadcast_lobby()
             elif mtype == "start":
                 player = room.players.get(ws)
                 if player is not None and player.host and room.status in ("lobby", "waiting"):

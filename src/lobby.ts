@@ -11,6 +11,7 @@ interface LobbyState {
   status: string;
   target_count: number;
   cerberus_level?: string;
+  record_replay?: boolean;
   host_id: number | null;
   players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; drone_modules?: string[]; host: boolean }>;
   spectator_count?: number;
@@ -19,6 +20,7 @@ interface LobbyState {
 export class Lobby {
   private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
+  private onRecordChange?: (record: boolean) => void;
   private onTestWindow?: (weapon: string) => void;
   private onWeaponChange?: (weapon: string) => void;
   private onShieldChange?: (shield: string) => void;
@@ -41,6 +43,7 @@ export class Lobby {
   private targetCount: HTMLSelectElement;
   private cerberusLevel: HTMLSelectElement;
   private startBtn: HTMLButtonElement;
+  private recordReplay: HTMLInputElement;
   private playerList: HTMLUListElement;
   private testWindowBtn: HTMLButtonElement;
   private myId = 0;
@@ -52,6 +55,7 @@ export class Lobby {
     defaultShield: string;
     onConnect?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
     onStart?: (count: number, cerberusLevel: string) => void;
+    onRecordChange?: (record: boolean) => void;
     onTestWindow?: (weapon: string) => void;
     onWeaponChange?: (weapon: string) => void;
     onShieldChange?: (shield: string) => void;
@@ -74,10 +78,12 @@ export class Lobby {
     this.targetCount = $(doc, 'targetCount');
     this.cerberusLevel = $(doc, 'cerberusLevel');
     this.startBtn = $(doc, 'startBtn');
+    this.recordReplay = $(doc, 'recordReplay');
     this.playerList = $(doc, 'playerList');
     this.testWindowBtn = $(doc, 'testWindowBtn');
     this.onConnectClick = opts.onConnect;
     this.onStart = opts.onStart;
+    this.onRecordChange = opts.onRecordChange;
     this.onTestWindow = opts.onTestWindow;
     this.onWeaponChange = opts.onWeaponChange;
     this.onShieldChange = opts.onShieldChange;
@@ -189,6 +195,9 @@ export class Lobby {
     this.startBtn.addEventListener('click', () => {
       this.onStart?.(Number(this.targetCount.value), this.cerberusLevel.value);
     });
+    this.recordReplay.addEventListener('change', () => {
+      this.onRecordChange?.(this.recordReplay.checked);
+    });
 
     this.testWindowBtn.addEventListener('click', () => {
       this.onTestWindow?.(this.weapon.value);
@@ -256,6 +265,7 @@ export class Lobby {
     this.hostControls.style.display = state.status === 'playing' ? 'none'
       : isHost ? 'block' : 'none';
     this.targetCount.value = String(state.target_count);
+    this.recordReplay.checked = !!state.record_replay;
     const me = state.players.find((p) => p.id === this.myId);
     if (me && me.combat_modules) {
       for (const [i, sel] of this.moduleSelects.entries()) {
