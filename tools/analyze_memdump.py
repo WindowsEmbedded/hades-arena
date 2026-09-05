@@ -16,6 +16,9 @@ import sys
 from pathlib import Path
 
 MAGICS = [
+    ("zip-local", b"PK\x03\x04"),
+    ("zip-central", b"PK\x01\x02"),
+    ("zip-eocd", b"PK\x05\x06"),
     ("gzip", b"\x1f\x8b\x08"),
     ("zlib", b"\x78\x9c"),
     ("zlib-best", b"\x78\xda"),
