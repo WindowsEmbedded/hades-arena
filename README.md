@@ -48,6 +48,20 @@
 
   抓包/格式进展见 [docs/replay-format.md](docs/replay-format.md)。
 
+- **Wine 通用网络 hook（客户端自定义加密时）**：客户端不走系统代理、底层又是
+  自定义加密时，代理抓不到明文，先用 hook 记录**线格式收发全景**（时间/方向/
+  对端/大小/内容预览），定位回放下发发生在哪条连接、报文多大：
+
+  ```bash
+  python tools/wine_capture.py --build                         # 编译 hook（一次）
+  python tools/wine_capture.py -- wine "/path/to/Steam.exe"    # 带 hook 启动（wine 整树生效）
+  # 在游戏里打开一次真实蓝星回放，结束后用：
+  python tools/analyze_wine_capture.py captures/wine/<会话>.jsonl
+  ```
+
+  自定义加密下这里记到的是密文；拿到“何时/多大/哪个对端”后，再决定在客户端
+  哪一层 hook 拿解密后的回放数据。
+
 ## 快速开始
 
 依赖：Node.js、Python 3.10+；桌面端需 Electron。

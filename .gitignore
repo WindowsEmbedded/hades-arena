@@ -12,3 +12,4 @@ ai/checkpoints/
 ai/loadout.json
 replays/
 captures/
+tools/winehook/*.so
