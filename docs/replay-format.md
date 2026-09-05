@@ -31,3 +31,14 @@
   汇总用 `tools/analyze_wine_capture.py`。实测 Wine 下可捕获实际 TCP 载荷。
 - 下一步：按全景数据定位“打开回放”时的大块下行报文，随后在客户端更高层
   （解密/协议解析处）hook 得到明文回放样本。
+
+## 逆向报告关键结论（Hades' Star / Dark Nebula IL2CPP x86，GameAssembly.dll 哈希已核对）
+
+- TCP 13990，帧 = [2 字节小端长度][AES 密文]，每连接 RSA 交换 AES key/IV。
+- 回放消息：客户端请求 `LogicMessageAskForReplayData`(10063)；服务器下发
+  `LogicMessagePartialReplayResponse`(20032)：`CompressedReplayData`(byte[] @+0xC) +
+  `IsFinalChunk`(bool @+0x10)，由 `LogicMessageReplayResponseHandler.HandleMessage`
+  在解密后逐片拼装（RVA 0x246B10；`ServerConnection.SetEncryptionKey` RVA 0x24A540）。
+- 抓取工具：`tools/wine_replay_hook.py` 在 handler 入口落盘每一片
+  `CompressedReplayData` 与 key/IV（备用），输出 `captures/replay/`。
+- 下一步：把分片按序拼成完整压缩回放 → 识别压缩格式 → 解析回放结构。

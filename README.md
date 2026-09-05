@@ -62,6 +62,22 @@
   自定义加密下这里记到的是密文；拿到“何时/多大/哪个对端”后，再决定在客户端
   哪一层 hook 拿解密后的回放数据。
 
+- **解密后回放抓取（利用已有逆向 dump）**：逆向报告确认回放走
+  `LogicMessagePartialReplayResponse`（ID 20032，含 `CompressedReplayData` 分片 +
+  `IsFinalChunk`），由 `client_lib.LogicMessageReplayResponseHandler.HandleMessage`
+  拼装；该函数在消息**解密后**才被调用。客户端已加载游戏后运行：
+
+  ```bash
+  python tools/wine_replay_hook.py          # 自动找 PID，生成 gdb 脚本
+  gdb -q -p <PID> -x captures/replay/hook.py
+  (gdb) continue
+  # 在游戏里打开一次真实蓝星回放；结束后 gdb 按 Ctrl+C，再输入 quit
+  ```
+
+  抓到的分片在 `captures/replay/partial_*.bin`（`events.jsonl` 记录顺序与
+  `final` 标志），这是解密后的压缩回放数据，可离线拼装/解压，无需破解 AES。
+
+
 ## 快速开始
 
 依赖：Node.js、Python 3.10+；桌面端需 Electron。
