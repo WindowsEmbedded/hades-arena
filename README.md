@@ -68,6 +68,10 @@
   拼装；该函数在消息**解密后**才被调用。客户端已加载游戏后运行：
 
   ```bash
+  注意：游戏必须用 `python tools/wine_capture.py -- wine ...` 启动
+  （预加载会设置 PR_SET_PTRACER_ANY，否则本机 Yama ptrace_scope=1 拒绝 gdb 附加）。
+
+  ```bash
   python tools/wine_replay_hook.py          # 自动找 PID，生成 gdb 脚本
   gdb -q -p <PID> -x captures/replay/hook.py
   (gdb) continue

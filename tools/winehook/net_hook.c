@@ -18,6 +18,7 @@
 #include <netinet/in.h>
 #include <pthread.h>
 #include <stdint.h>
+#include <sys/prctl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -46,6 +47,9 @@ static void hook_init(void) {
 
 __attribute__((constructor))
 static void hook_ctor(void) {
+    /* Yama ptrace_scope=1 只允许父进程跟踪；游戏经本库预加载启动时主动
+       声明允许任意 tracer（如后续 gdb 附加抓回放）。 */
+    (void)prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0);
     hook_init();
     if (g_fd < 0) return;
     char line[256];

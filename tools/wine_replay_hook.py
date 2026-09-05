@@ -16,7 +16,9 @@ RVA（dump.cs，与本机三份 GameAssembly.dll 哈希一致）：
   SetEncryptionKey            0x24A540
 
 用法：
-  1) 正常用 wine 启动游戏并登录、停在能打开回放的地方；
+  1) 必须用 wine_capture 启动游戏（其 LD_PRELOAD 会设置 PR_SET_PTRACER_ANY，否则本机 Yama ptrace_scope=1 会拒绝 gdb 附加）：
+       python tools/wine_capture.py -- wine "/path/to/Game.exe"
+   登录并停在能打开回放的地方；
   2) 生成并运行 gdb 脚本：
        python tools/wine_replay_hook.py [--pid <PID>] [--out captures/replay]
        gdb -q -p <PID> -x <out>/hook.py
