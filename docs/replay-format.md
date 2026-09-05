@@ -49,3 +49,15 @@
 - `tools/analyze_memdump.py mem.bin mem.meta.json`：按 gzip/zstd/zlib/brotli 魔数
   与文本标记（replay/20032 等）列出候选内存位置。
 - 用法时机：用 wine_capture 启动游戏 → 打开蓝星回放并停在内容处 → 立刻 memdump。
+
+## 已捕获真实回放样本（2026-09-05，Blue Star）
+
+- 传输链：13990 帧 → AES → `LogicMessagePartialReplayResponse`(20032) 分片 →
+  handler 拼装 → `Compression.Decompress` 用 **ZipInputStream** 解压 → `LogicReplay.ctor`.
+- 内存中的 ZIP：单个无名 entry，deflate；当前样本 entry 23099B / csize 7924B，
+  内容含 `HSSV` 标记（偏移 0x1C）与玩家/星域名（如 Bukazoides、EHM-5610）。
+- `LogicReplay` 字段：SolarSystemInitialStatus(byte[])、Commands(List<LogicCommand>)、
+  ReplayVersion、NumSecondsForInitialFastforward、EndSubtick、SolarSystemId(long)、
+  FirstSimulationSubtick、ReplayChecksums、TickChecksums。
+- 提取命令：`python tools/extract_replay_from_memdump.py <mem.bin> --meta <meta.json>`
+- 待办：解析 23099B 的结构（头部/命令区/校验区），映射到我们服务器的中立录制格式。
