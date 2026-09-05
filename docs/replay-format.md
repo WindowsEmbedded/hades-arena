@@ -61,3 +61,18 @@
   FirstSimulationSubtick、ReplayChecksums、TickChecksums。
 - 提取命令：`python tools/extract_replay_from_memdump.py <mem.bin> --meta <meta.json>`
 - 待办：解析 23099B 的结构（头部/命令区/校验区），映射到我们服务器的中立录制格式。
+
+## 外层二进制结构（已由两份样本 + LogicReplay.Save 反汇编确认）
+
+```
+0   8B   SolarSystemId (LE long)
+8   4B   ReplayVersion = 36
+12  4B   EndSubtick（两样本 3682 / 3321）
+16  4B   NumSecondsForInitialFastforward = 0
+20  4B   InitialStatus 长度（17040 / 17328）
+24  ..   FlatBuffers 初始星图：root=0x8C, identifier "HSSV", 根表 vtable 128/68/62 槽
+```
+- 指令/校验区紧随初始星图（两样本 6035 / 6105 B），开头疑似
+  命令数(74/68)、某字典大小(60)、参与者数(5)；含玩家名 UTF-8 字符串。
+- 解析工具：`python tools/replay_parse.py <bin> --dump-fb`
+- 原版 Blue Star 固定 5 名玩家（回放参与者数=5，我们的服务端人数需按此对齐）。
