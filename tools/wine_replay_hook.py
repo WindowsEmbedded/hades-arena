@@ -171,6 +171,12 @@ class KeyBP(gdb.Breakpoint):
 
 gdb.execute("set pagination off")
 gdb.execute("set confirm off")
+# Wine 内部大量使用 SIGUSR1/SIGUSR2 唤醒线程：停止会打断游戏，必须透传
+for sig in ("SIGUSR1", "SIGUSR2", "SIGPIPE", "SIGCHLD", "SIG32"):
+    try:
+        gdb.execute("handle %s nostop noprint pass" % sig)
+    except Exception:
+        pass
 ReplayBP("*%#x" % ADDR_HANDLE)
 KeyBP("*%#x" % ADDR_KEY)
 log("breakpoints ready: handle=%#x key=%#x out=%s" % (ADDR_HANDLE, ADDR_KEY, OUT))

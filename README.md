@@ -80,6 +80,8 @@
 
   抓到的分片在 `captures/replay/partial_*.bin`（`events.jsonl` 记录顺序与
   `final` 标志），这是解密后的压缩回放数据，可离线拼装/解压，无需破解 AES。
+  （gdb 若停在 `SIGUSR1` 属 Wine 内部信号：脚本已自动“不停止、透传”；
+  若在信号提示符处，先输入 `handle SIGUSR1 nostop noprint pass` 再 `continue`。）
 
 
 ## 快速开始
