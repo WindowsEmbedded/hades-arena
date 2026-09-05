@@ -93,6 +93,13 @@ def main() -> int:
         env["HADES_HOOK_ALL"] = "1"
 
     cmd = args.command
+    # argparse REMAINDER 会把 "--" 分隔符留在参数里，剥掉避免执行名为 '--' 的程序
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        print("缺少要运行的程序（用法：python tools/wine_capture.py -- wine ...）",
+              file=sys.stderr)
+        return 2
     print("=" * 70)
     print("Wine 网络 hook 已启用")
     print(f"日志：{os.path.abspath(log_path)}")
