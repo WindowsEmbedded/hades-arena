@@ -36,11 +36,15 @@
   格式未知，先用录制代理抓包确定：
 
   ```bash
-  pip install -r tools/requirements-replay.txt          # 提供 mitmdump
+  pip install -r tools/requirements-replay.txt   # cryptography（生成CA）+ mitmproxy（解密）
+  python tools/replay_proxy.py --init-ca         # 立即生成 ~/.hades-proxy/ 下的 CA（不依赖 mitmproxy 首启）
   python tools/replay_proxy.py --mode record --port 8899  # 开代理，信任证书后原版播放一次真实回放
   python tools/analyze_captures.py captures               # 汇总请求，定位回放接口
   python tools/replay_proxy.py --mode inject --match "<回放路径片段>" --replay <本地回放文件>
   ```
+
+  record/inject 启动时会自动确保证书存在（缺失即生成）；Windows 上把
+  `~/.hades-proxy/mitmproxy-ca-cert.p12` 装入「受信任的根证书颁发机构」即可。
 
   抓包/格式进展见 [docs/replay-format.md](docs/replay-format.md)。
 
