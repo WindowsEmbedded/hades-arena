@@ -42,3 +42,10 @@
 - 抓取工具：`tools/wine_replay_hook.py` 在 handler 入口落盘每一片
   `CompressedReplayData` 与 key/IV（备用），输出 `captures/replay/`。
 - 下一步：把分片按序拼成完整压缩回放 → 识别压缩格式 → 解析回放结构。
+
+## 无断点抓取（gdb 断点在 WoW64/IL2CPP 下不稳定时的替代）
+
+- `tools/wine_memdump.py --pid <PID>`：ptrace attach → 读匿名堆 → detach，不改代码。
+- `tools/analyze_memdump.py mem.bin mem.meta.json`：按 gzip/zstd/zlib/brotli 魔数
+  与文本标记（replay/20032 等）列出候选内存位置。
+- 用法时机：用 wine_capture 启动游戏 → 打开蓝星回放并停在内容处 → 立刻 memdump。
