@@ -26,6 +26,24 @@
 
 **交互/表现**：底部 HUD（生命/护盾/模组图标与冷却、点击激活）、F1 目标详情弹窗、选中目标的攻击目标金色虚线、射程圆（选中显示 / Alt 全图）、缩放平滑无抖动、舰船贴图染色（己方天蓝 `#80D8FB`、敌方 `#FF608E`、冥犬 `#FEAFCD`）。
 
+## 回放：服务器录制 + 原版 Hades' Star 注入（实验）
+
+- **服务端中立录制**：大厅房主勾选「保存回放」后开战，服务端每局用固定 seed 运行，
+  把指令与 10Hz 快照写入 `replays/<时间>-<match>.harena.jsonl.gz`（gzip JSONL，
+  含元数据/指令/帧/名次，目录与保留数量可用 `HS_REPLAY_DIR` / `HS_REPLAY_KEEP` 配置）。
+- **原版蓝星回放工具链（开发中）**：目标是把录制对局转成原版 Hades' Star 客户端
+  能播放的真实蓝星回放，并在 Steam 客户端打开回放时通过本地代理注入。真实回放
+  格式未知，先用录制代理抓包确定：
+
+  ```bash
+  pip install -r tools/requirements-replay.txt          # 提供 mitmdump
+  python tools/replay_proxy.py --mode record --port 8899  # 开代理，信任证书后原版播放一次真实回放
+  python tools/analyze_captures.py captures               # 汇总请求，定位回放接口
+  python tools/replay_proxy.py --mode inject --match "<回放路径片段>" --replay <本地回放文件>
+  ```
+
+  抓包/格式进展见 [docs/replay-format.md](docs/replay-format.md)。
+
 ## 快速开始
 
 依赖：Node.js、Python 3.10+；桌面端需 Electron。
@@ -70,7 +88,7 @@ npm start                           # 构建前端并启动：Python 服务器 +
 ## 测试
 
 ```bash
-.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元测试（198 个）
+.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元测试（210 个）
 npm run build                                        # TypeScript 编译
 ```
 
