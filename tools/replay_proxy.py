@@ -65,7 +65,19 @@ def _instructions(args: argparse.Namespace) -> None:
     print("=" * 70)
 
 
+def _check_deps() -> bool:
+    """mitmproxy 仅在子进程里使用，启动前给友好提示。"""
+    import importlib.util
+    if importlib.util.find_spec("mitmproxy") is None:
+        print("缺少 mitmproxy，请先安装：", file=sys.stderr)
+        print("  pip install -r tools/requirements-replay.txt", file=sys.stderr)
+        return False
+    return True
+
+
 def main() -> int:
+    if not _check_deps():
+        return 3
     args = parse_args()
     if args.mode == "inject" and (not args.match or not args.replay):
         print("inject 模式必须提供 --match 与 --replay", file=sys.stderr)
