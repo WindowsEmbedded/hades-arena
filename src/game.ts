@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, DRONE_MODULES, DRONE_MODULE_ICONS, WeaponKey, ModuleVariant, moduleDisplayName, variantSwatchColor } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, DRONE_MODULES, DRONE_MODULE_ICONS, VARIANT_EFFECTS, WeaponKey, ModuleVariant, moduleDisplayName, variantSwatchColor } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -94,6 +94,9 @@ interface ShipSnap {
   waypoints: Array<[number, number]>;
   pending_dest: [number, number] | null;
   laser_ramp: number;
+  weapon_effect_phase?: string;
+  weapon_effect_ticks?: number;
+  weapon_effect_cd?: number;
   dual_ramps: number[];
   damage_mult: number;
   fire_ticks: number;
@@ -254,6 +257,9 @@ interface RenderShip {
   targetId: string | null;
   targets: string[];
   laserRamp: number;
+  weaponEffectPhase: string;
+  weaponEffectTicks: number;
+  weaponEffectCd: number;
   dualRamps: number[];
   damageMult: number;
   fireTicks: number;
@@ -321,6 +327,7 @@ interface Beam {
   t0: number;
   dur: number;
   weapon: string;
+  offsetPx?: number;
 }
 
 interface RankingRow {
@@ -386,6 +393,7 @@ export class GameScreen {
   private shieldStatusEl: HTMLSpanElement | null = null;
   private shieldSquareEl: HTMLDivElement | null = null;
   private weaponStatusEl: HTMLSpanElement | null = null;
+  private weaponSquareEl: HTMLDivElement | null = null;
   private weaponDpsEl: HTMLSpanElement | null = null;
   private vengeanceIndicator: HTMLCanvasElement | null = null;
   private chainIconImgEl: HTMLImageElement | null = null;
@@ -1279,6 +1287,9 @@ export class GameScreen {
           playerId: s.player_id, targetId: s.target_id,
           targets: s.targets || [],
           laserRamp: s.laser_ramp || 0,
+          weaponEffectPhase: s.weapon_effect_phase || 'ready',
+          weaponEffectTicks: s.weapon_effect_ticks || 0,
+          weaponEffectCd: s.weapon_effect_cd || 0,
           dualRamps: s.dual_ramps || [0, 0],
           damageMult: s.damage_mult || 1,
           fireTicks: s.fire_ticks || 0,
@@ -1351,6 +1362,9 @@ export class GameScreen {
       rs.targets = s.targets || [];
       rs.weaponVariant = (s.weapon_variant || 'none') as ModuleVariant;
       rs.laserRamp = s.laser_ramp || 0;
+      rs.weaponEffectPhase = s.weapon_effect_phase || 'ready';
+      rs.weaponEffectTicks = s.weapon_effect_ticks || 0;
+      rs.weaponEffectCd = s.weapon_effect_cd || 0;
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
       rs.fireTicks = s.fire_ticks || 0;
@@ -1418,9 +1432,8 @@ export class GameScreen {
         const a = this.ships.get(ev.from);
         if (!a) continue;
         let tx = 0, ty = 0;
-        if (ev.to) {
-          const b = this.ships.get(ev.to);
-          if (!b) continue;
+        const b = ev.to ? this.ships.get(ev.to) : undefined;
+        if (b) {
           tx = b.cx; ty = b.cy;
         } else if (ev.to_x !== undefined && ev.to_y !== undefined) {
           tx = ev.to_x; ty = ev.to_y;
@@ -1428,11 +1441,28 @@ export class GameScreen {
           continue;
         }
         const dur = (ev.weapon === 'laser' || ev.weapon === 'chain_ray') ? 0.35 : 0.25;
-        this.beams.push({
-          x1: a.cx, y1: a.cy, x2: tx, y2: ty,
-          color: ev.from === this.myShipId ? '#80D8FB' : '#FF608E',
-          t0: now, dur, weapon: ev.weapon,
-        });
+        const teamColor = ev.from === this.myShipId ? '#80D8FB' : '#FF608E';
+        const visuals: Array<{ color: string; offsetPx: number }> = [
+          { color: teamColor, offsetPx: 0 },
+        ];
+        if (ev.weapon === 'laser' && a.weaponEffectPhase === 'active') {
+          if (a.weaponVariant === 'dark') {
+            visuals.push(
+              { color: teamColor, offsetPx: -3 },
+              { color: teamColor, offsetPx: 3 },
+            );
+          } else if (a.weaponVariant === 'light') {
+            visuals.push({ color: '#3B82F6', offsetPx: 3 });
+          }
+        }
+        for (const visual of visuals) {
+          this.beams.push({
+            x1: a.cx, y1: a.cy, x2: tx, y2: ty,
+            color: visual.color,
+            t0: now, dur, weapon: ev.weapon,
+            offsetPx: visual.offsetPx,
+          });
+        }
       } else if (ev.kind === 'missile_hit' || ev.kind === 'missile_destroyed') {
         this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: ev.weapon || '' });
       } else if (ev.kind === 'pulse') {
@@ -1475,12 +1505,27 @@ export class GameScreen {
     return 'none';
   }
 
+  private laserActivation(ship: RenderShip): { duration: number; cooldown: number; damageMultiplier?: number; healRatePct?: number } | undefined {
+    if (ship.weapon !== 'laser' || ship.weaponVariant === 'none') return undefined;
+    return VARIANT_EFFECTS[`laser:${ship.weaponVariant}`]?.activation;
+  }
+
+  private weaponEffectStatus(ship: RenderShip): string {
+    const activation = this.laserActivation(ship);
+    if (!activation) return '';
+    if (ship.weaponEffectPhase === 'active') return `激活 ${ship.weaponEffectTicks.toFixed(1)}s`;
+    if (ship.weaponEffectPhase === 'cooldown') return `CD ${ship.weaponEffectCd.toFixed(1)}s`;
+    if (ship.weaponVariant === 'dark') return '可用·伤害3倍';
+    return `可用·吸血${activation.healRatePct || 0}%`;
+  }
+
   private buildModuleIcons(ship: RenderShip | null): void {
     const container = this.moduleIconsEl;
     container.replaceChildren();
     this.shieldStatusEl = null;
     this.shieldSquareEl = null;
     this.weaponStatusEl = null;
+    this.weaponSquareEl = null;
     this.chainIconImgEl = null;
     this.weaponDpsEl = null;
     this.moduleStatusEls = {};
@@ -1561,6 +1606,7 @@ export class GameScreen {
         }
       } else if (key === ship.weapon) {
         this.weaponStatusEl = st;
+        this.weaponSquareEl = sq;
         const dpsSpan = document.createElement('span');
         dpsSpan.className = 'dps';
         wrap.insertBefore(dpsSpan, iconRow);  // real-time DPS above the weapon icon
@@ -1575,6 +1621,12 @@ export class GameScreen {
             sq.classList.add('clickable');
             sq.addEventListener('click', () => this.send({ type: 'toggle_chain_mode' }));
           }
+        } else if (own && this.laserActivation(ship)) {
+          sq.addEventListener('click', () => {
+            if (ship.weaponEffectPhase === 'ready') {
+              this.send({ type: 'activate_weapon' });
+            }
+          });
         }
       }
       const isShield = key in SHIELDS && key !== 'none';
@@ -1773,7 +1825,10 @@ export class GameScreen {
           ? Math.max(0, ...ship.dualRamps)
           : ship.laserRamp;
         const stage = ramp.filter(([at]) => rampTime >= at).length;
-        this.weaponStatusEl.textContent = `升档 ${stage}/${ramp.length}`;
+        const lines = [`升档 ${stage}/${ramp.length}`];
+        const effect = this.weaponEffectStatus(ship);
+        if (effect) lines.push(effect);
+        this.weaponStatusEl.textContent = lines.join('\n');
       } else if (ship.weapon === 'chain_ray') {
         if (this.chainIconImgEl) {
           const alt = ship.chainMode === 'support'
@@ -1794,6 +1849,12 @@ export class GameScreen {
     }
     if (this.shieldStatusEl) this.shieldStatusEl.textContent = shield.text;
     if (this.shieldSquareEl) this.shieldSquareEl.style.opacity = String(shield.dim);
+    if (this.weaponSquareEl) {
+      const canActivate = !this.spectator && ship.id === this.myShipId
+        && !!this.laserActivation(ship) && ship.weaponEffectPhase === 'ready';
+      this.weaponSquareEl.classList.toggle('clickable', canActivate);
+      this.weaponSquareEl.classList.toggle('active', ship.weaponEffectPhase === 'active');
+    }
     if (this.weaponDpsEl) this.weaponDpsEl.textContent = `DPS ${Math.round(this.shipDps(ship))}`;
     for (const key of ship.combatModules || []) {
       const el = this.moduleStatusEls[key];
@@ -2241,7 +2302,10 @@ export class GameScreen {
       const rampTime = (rs.weapon === 'dual_laser' || rs.weapon === 'phoenix_dual_laser')
         ? Math.max(0, ...rs.dualRamps)
         : rs.laserRamp;
-      return rampDps(rampTime, ramp) * mult;
+      const effectMult = rs.weapon === 'laser' && rs.weaponEffectPhase === 'active'
+        ? (this.laserActivation(rs)?.damageMultiplier || 1)
+        : 1;
+      return rampDps(rampTime, ramp) * mult * effectMult;
     }
     if (rs.weapon === 'drone_laser') {
       // turret beam: show the max ramp stage (2400 DPS) as its nominal DPS
@@ -2352,6 +2416,15 @@ export class GameScreen {
                          `${moduleDisplayName(shieldLabel, ship.shieldVariant)} · ${txt}`);
       }
       this.addDetailRow(panel, '武器', moduleDisplayName(w.label, ship.weaponVariant));
+      const laserActivation = this.laserActivation(ship);
+      if (laserActivation) {
+        const effect = ship.weaponVariant === 'dark'
+          ? `伤害 ×${laserActivation.damageMultiplier || 1}`
+          : `吸血 ${laserActivation.healRatePct || 0}%`;
+        this.addDetailRow(panel, '激光效果', effect);
+        this.addDetailRow(panel, '激活',
+          `${this.weaponEffectStatus(ship)} · ${laserActivation.duration}s/${laserActivation.cooldown}s`);
+      }
       if (ship.weapon === 'chain_ray') {
         const support = ship.chainMode === 'support';
         this.addDetailRow(panel, '模式', support ? '支援' : '攻击');
@@ -2670,9 +2743,19 @@ export class GameScreen {
     this.beams = this.beams.filter((b) => now - b.t0 < b.dur * 1000);
     for (const b of this.beams) {
       const alpha = 1 - (now - b.t0) / (b.dur * 1000);
+      const x1 = this.toScreenX(b.x1);
+      const y1 = this.toScreenY(b.y1);
+      const x2 = this.toScreenX(b.x2);
+      const y2 = this.toScreenY(b.y2);
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const length = Math.hypot(dx, dy) || 1;
+      const offset = b.offsetPx || 0;
+      const ox = -dy / length * offset;
+      const oy = dx / length * offset;
       ctx.beginPath();
-      ctx.moveTo(this.toScreenX(b.x1), this.toScreenY(b.y1));
-      ctx.lineTo(this.toScreenX(b.x2), this.toScreenY(b.y2));
+      ctx.moveTo(x1 + ox, y1 + oy);
+      ctx.lineTo(x2 + ox, y2 + oy);
       ctx.strokeStyle = b.color;
       ctx.globalAlpha = alpha * 0.85;
       ctx.lineWidth = (b.weapon === 'laser' || b.weapon === 'chain_ray') ? 2.5 : b.weapon === 'pulse' ? 3 : 1.5;

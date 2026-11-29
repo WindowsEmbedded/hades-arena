@@ -146,6 +146,23 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.3)
         self.assertEqual((ship.x, ship.y), start_pos)
 
+    async def test_activate_weapon_message_updates_snapshot(self):
+        (p1, _p2), (s1, _s2) = await self._start_full_game(count=2)
+        ship = next(s for s in server_main.room.game.ships.values() if s.id == "1")
+        ship.weapon = "laser"
+        ship.weapon_variant = "dark"
+        ship.weapon_effect_phase = "ready"
+        await p1.send(json.dumps({"type": "activate_weapon"}))
+        state = await self._wait_for(
+            s1, "state",
+            lambda m: next((s for s in m.get("ships", []) if s["id"] == "1"), {})
+            .get("weapon_effect_phase") == "active",
+        )
+        snap = next(s for s in state["ships"] if s["id"] == "1")
+        self.assertEqual(snap["weapon_variant"], "dark")
+        self.assertGreater(snap["weapon_effect_ticks"], 0)
+        self.assertGreater(snap["weapon_effect_cd"], 0)
+
     async def test_game_continues_and_ends_for_spectators(self):
         (p1, p2, p3), (_s1, _s2, _s3) = await self._start_full_game(count=3)
         spec, ss = await self._join("观众", spectate=True)

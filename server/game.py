@@ -37,7 +37,7 @@ HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × w
 
 # --- 2026.1 module variants -------------------------------------------------
 # Base module key stays unchanged; variant effects are composed on top of the
-# base stats instead of replacing them. Only laser variants are enabled now.
+# base stats instead of replacing them.
 MODULE_VARIANTS: Dict[str, Dict[str, Set[str]]] = {
     "weapon": {
         "laser": {"light", "dark"},
@@ -53,10 +53,24 @@ MODULE_VARIANTS: Dict[str, Dict[str, Set[str]]] = {
         "cerb_drone": {"light", "dark"},
     },
 }
-# (category, base module, variant) -> {"statAdd": {...}, "auras": [...]}
-# Placeholder interface for future light/dark effects (e.g. dark Omega shield
-# keeps its base shield and additionally registers an enemy-shield aura).
-VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+# (category, base module, variant) -> variant-only additions. The base module
+# always remains active; these entries only add or modify behavior.
+VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
+    ("weapon", "laser", "dark"): {
+        "activation": {
+            "duration": 32.0,
+            "cooldown": 60.0,
+            "damage_multiplier": 3.0,
+        },
+    },
+    ("weapon", "laser", "light"): {
+        "activation": {
+            "duration": 40.0,
+            "cooldown": 60.0,
+            "heal_rate_pct": 200.0,
+        },
+    },
+}
 
 
 def normalize_variant(category: str, base: str, variant: Any) -> str:
@@ -547,6 +561,9 @@ class Ship:
     fire_ticks: int = 0
     laser_ramp: float = 0.0
     dual_ramps: List[float] = field(default_factory=lambda: [0.0, 0.0])
+    weapon_effect_phase: str = "ready"  # ready | active | cooldown
+    weapon_effect_ticks: int = 0
+    weapon_effect_cd_ticks: int = 0
     damage_mult: float = 1.0
     team: int = 0
     chain_mode: str = "attack"  # attack | support (chain ray)
@@ -1061,6 +1078,15 @@ class Game:
         for ship in self.ships.values():
             if not ship.alive:
                 continue
+            if ship.weapon_effect_ticks > 0:
+                ship.weapon_effect_ticks -= 1
+                if ship.weapon_effect_ticks <= 0:
+                    ship.weapon_effect_phase = (
+                        "cooldown" if ship.weapon_effect_cd_ticks > 0 else "ready")
+            if ship.weapon_effect_cd_ticks > 0:
+                ship.weapon_effect_cd_ticks -= 1
+            if ship.weapon_effect_phase == "cooldown" and ship.weapon_effect_cd_ticks <= 0:
+                ship.weapon_effect_phase = "ready"
             if ship.emp_ticks > 0:
                 ship.emp_ticks -= 1
             if ship.emp_cd_ticks > 0:
@@ -1314,6 +1340,36 @@ class Game:
         return compose_module_stats(
             WEAPONS[ship.weapon], "weapon", ship.weapon, ship.weapon_variant)
 
+    def _weapon_activation(self, ship: Ship) -> Dict[str, Any]:
+        """Return the active-variant descriptor, or an empty mapping."""
+        effect = VARIANT_EFFECTS.get(("weapon", ship.weapon, ship.weapon_variant), {})
+        return effect.get("activation") or {}
+
+    def _weapon_effect_active(self, ship: Ship) -> bool:
+        return ship.weapon_effect_phase == "active" and bool(self._weapon_activation(ship))
+
+    def _apply_weapon_effect_damage(self, ship: Ship, dmg: float) -> float:
+        if self._weapon_effect_active(ship):
+            dmg *= float(self._weapon_activation(ship).get("damage_multiplier", 1.0))
+        return dmg
+
+    def _heal_from_laser_damage(self, ship: Ship, dealt: float) -> None:
+        """Light Laser heals from HP actually removed by one direct beam hit."""
+        if not self._weapon_effect_active(ship) or dealt <= 0:
+            return
+        rate = float(self._weapon_activation(ship).get("heal_rate_pct", 0.0))
+        amount = min(max(0.0, ship.max_hp - ship.hp), dealt * rate / 100.0)
+        if amount <= 0:
+            return
+        ship.hp += amount
+        self.events.append({
+            "kind": "repair",
+            "from": ship.id,
+            "to": ship.id,
+            "amount": round(amount, 1),
+            "source": "light_laser",
+        })
+
     def _laser_dps(self, ship: Ship) -> float:
         ramp = self._weapon_config(ship)["ramp"]
         for t, dps in reversed(ramp):
@@ -1455,7 +1511,10 @@ class Game:
                         ship.laser_ramp += w["interval"]
                     else:
                         dmg = (eff_dps if eff_dps is not None else w["dps"]) * w["interval"] * ship.damage_mult
-                    self._apply_damage(tgt, dmg)
+                    dmg = self._apply_weapon_effect_damage(ship, dmg)
+                    dealt = self._apply_damage(tgt, dmg)
+                    if ship.weapon == "laser" and ship.weapon_variant == "light":
+                        self._heal_from_laser_damage(ship, dealt)
                     self.events.append({"kind": "shot", "from": ship.id,
                                         "to": tgt.id, "weapon": ship.weapon})
                 ship.fire_ticks = w["interval_ticks"]
@@ -1469,6 +1528,7 @@ class Game:
                 if hostile:
                     ms = min(hostile, key=lambda m: _dist(ship.x, ship.y, m.x, m.y))
                     shot = self._damage_per_shot(ship, w, eff_dps)
+                    shot = self._apply_weapon_effect_damage(ship, shot)
                     mteam = self._missile_team(ms)
                     if mteam is not None:
                         shot = self._ally_absorb(mteam, ms.x, ms.y, shot)
@@ -1515,7 +1575,12 @@ class Game:
         ship.parked_at = None
         ship.parked_slot = None
 
-    def _apply_damage(self, target: Ship, dmg: float) -> None:
+    def _apply_damage(self, target: Ship, dmg: float) -> float:
+        """Apply direct damage and return the HP actually removed.
+
+        The return value excludes shield absorption, invincibility, ally
+        absorption and overkill. Light Laser uses it as its healing base.
+        """
         if target.shield == "motion":
             # motion shield: absorbs a fixed % of damage only while moving
             if target.speed > 0.5:
@@ -1523,7 +1588,7 @@ class Game:
         elif (target.shield_phase in ("impulse", "active") and target.shield in SHIELDS
               and target.shield not in ("blast", "ally")):  # blast/ally never absorb their own direct damage
             if target.shield == "alpha":
-                return  # code-level invincibility while active
+                return 0.0  # code-level invincibility while active
             if target.shield == "regen":
                 # passive shield: absorb up to its strength; shield damage resets regen delay
                 absorbed = min(target.shield_hp, dmg)
@@ -1532,7 +1597,7 @@ class Game:
                     target.shield_regen_ticks = round(SHIELDS["regen"]["regen_delay"] / TICK_DT)
                 dmg -= absorbed
                 if dmg <= 0:
-                    return
+                    return 0.0
             else:
                 # impulse shield: absorb up to its strength
                 absorbed = min(target.shield_hp, dmg)
@@ -1543,9 +1608,11 @@ class Game:
                     target.speed_mult = 1.0
                 dmg -= absorbed
                 if dmg <= 0:
-                    return
+                    return 0.0
         dmg = self._ally_absorb(target.team, target.x, target.y, dmg, exclude_id=target.id)
+        hp_before = target.hp
         target.hp -= dmg
+        return max(0.0, hp_before - max(0.0, target.hp))
 
     def _damage_per_shot(self, ship: Ship, w: Dict[str, Any],
                          eff_dps: Optional[float] = None) -> float:
@@ -2347,6 +2414,19 @@ class Game:
             ship.speed_mult = cfg.get("speed_boost", 1.0)
         return True
 
+    def activate_weapon(self, ship_id: str) -> bool:
+        """Activate the equipped weapon variant; cooldown starts immediately."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive or ship.weapon_effect_phase != "ready":
+            return False
+        activation = self._weapon_activation(ship)
+        if not activation:
+            return False
+        ship.weapon_effect_phase = "active"
+        ship.weapon_effect_ticks = round(float(activation["duration"]) / TICK_DT)
+        ship.weapon_effect_cd_ticks = round(float(activation["cooldown"]) / TICK_DT)
+        return True
+
     def toggle_chain_mode(self, ship_id: str) -> bool:
         """Flip a chain ray between attack and support mode."""
         ship = self.ships.get(ship_id)
@@ -2479,6 +2559,9 @@ class Game:
                 "target_id": s.target_id,
                 "targets": self._current_targets(s),
                 "laser_ramp": round(s.laser_ramp, 2),
+                "weapon_effect_phase": s.weapon_effect_phase,
+                "weapon_effect_ticks": round(s.weapon_effect_ticks * TICK_DT, 1),
+                "weapon_effect_cd": round(s.weapon_effect_cd_ticks * TICK_DT, 1),
                 "fire_ticks": s.fire_ticks,
                 "shield": s.shield,
                 "shield_variant": s.shield_variant,

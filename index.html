@@ -120,13 +120,17 @@
     #tpFill { position: absolute; left: 0; top: 0; bottom: 0; width: 100%; background: #4da3ff; border-radius: 7px; }
     #tpSec { position: absolute; left: 5px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 10px; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,0.8); }
     .modIcon .sq.clickable { cursor: pointer; }
+    .modIcon .sq.active { border-color: #80D8FB; box-shadow: 0 0 10px rgba(128,216,251,.85); }
     .modIcon .sq img { max-width: 30px; max-height: 30px; width: auto; height: auto; object-fit: contain; }
     .modIcon .iconRow { display: flex; align-items: center; justify-content: center; gap: 4px; }
     .modIcon .variantSwatch {
       width: 8px; height: 8px; border-radius: 2px; flex: none;
       border: 1px solid rgba(220,230,245,.7);
     }
-    .modIcon .st { font-size: 11px; color: #cfe4f5; margin-top: 3px; height: 15px; white-space: nowrap; }
+    .modIcon .st {
+      font-size: 11px; color: #cfe4f5; margin-top: 3px; min-height: 28px;
+      white-space: pre-line; line-height: 1.2;
+    }
     .modIcon .dps { display: block; font-size: 10px; color: #ffd76a; margin-bottom: 2px; white-space: nowrap; }
     #dualBar {
       width: 420px; display: flex; flex-direction: column; gap: 4px;

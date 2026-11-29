@@ -2679,11 +2679,15 @@ class VariantModuleTest(unittest.TestCase):
         snap = next(s for s in g.snapshot()["ships"] if s["id"] == "1")
         self.assertEqual(snap["weapon"], "laser")
         self.assertEqual(snap["weapon_variant"], "light")
+        self.assertEqual(snap["weapon_effect_phase"], "ready")
+        self.assertEqual(snap["weapon_effect_ticks"], 0.0)
+        self.assertEqual(snap["weapon_effect_cd"], 0.0)
         self.assertIn("combat_module_variants", snap)
         self.assertIn("drone_module_variants", snap)
 
     def test_variant_effects_compose_additively(self):
         key = ("weapon", "laser", "light")
+        previous = game.VARIANT_EFFECTS.get(key)
         game.VARIANT_EFFECTS[key] = {"statAdd": {"range": 10.0}}
         try:
             base = dict(game.WEAPONS["laser"])
@@ -2692,4 +2696,132 @@ class VariantModuleTest(unittest.TestCase):
             self.assertEqual(composed["range"], 130.0)
             self.assertEqual(composed["interval"], base["interval"])
         finally:
-            game.VARIANT_EFFECTS.pop(key, None)
+            if previous is None:
+                game.VARIANT_EFFECTS.pop(key, None)
+            else:
+                game.VARIANT_EFFECTS[key] = previous
+
+    def test_laser_variants_activate_with_wiki_values(self):
+        players = [
+            SimpleNamespace(id=1, name="Dark", weapon="laser", weapon_variant="dark",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="Light", weapon="laser", weapon_variant="light",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=3, name="Base", weapon="laser", weapon_variant="none",
+                            shield="none", combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[
+            (0.0, 0.0), (1000.0, 0.0), (-1000.0, 0.0)])
+        self.assertTrue(g.activate_weapon("1"))
+        self.assertTrue(g.activate_weapon("2"))
+        self.assertFalse(g.activate_weapon("3"))
+        self.assertEqual(g.ships["1"].weapon_effect_ticks, round(32.0 / game.TICK_DT))
+        self.assertEqual(g.ships["1"].weapon_effect_cd_ticks, round(60.0 / game.TICK_DT))
+        self.assertEqual(g.ships["2"].weapon_effect_ticks, round(40.0 / game.TICK_DT))
+        self.assertEqual(g.ships["2"].weapon_effect_cd_ticks, round(60.0 / game.TICK_DT))
+        snaps = {s["id"]: s for s in g.snapshot()["ships"]}
+        self.assertEqual(snaps["1"]["weapon_effect_phase"], "active")
+        self.assertEqual(snaps["1"]["weapon_effect_ticks"], 32.0)
+        self.assertEqual(snaps["2"]["weapon_effect_ticks"], 40.0)
+
+    def test_dark_laser_active_triples_laser_damage(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="dark",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0)])
+        self.assertTrue(g.activate_weapon("1"))
+        target = g.ships["2"]
+        for _ in range(4):
+            g.update()
+        self.assertAlmostEqual(
+            game.SHIP_HP - target.hp,
+            game.WEAPONS["laser"]["ramp"][0][1] * 0.2 * 3.0,
+            delta=1.0,
+        )
+        self.assertAlmostEqual(g.ships["1"].laser_ramp, 0.2, places=2)
+
+    def test_light_laser_heals_actual_damage_after_damage_multiplier(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="light",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0)])
+        attacker, target = g.ships["1"], g.ships["2"]
+        attacker.hp = 5000.0
+        attacker.damage_mult = 1.5
+        self.assertTrue(g.activate_weapon("1"))
+        g._combat(attacker, game.TICK_DT)
+        dealt = game.WEAPONS["laser"]["ramp"][0][1] * 0.2 * 1.5
+        self.assertAlmostEqual(game.SHIP_HP - target.hp, dealt, places=3)
+        self.assertAlmostEqual(attacker.hp, 5000.0 + dealt * 2.0, places=3)
+
+    def test_light_laser_heals_only_actual_hp_loss(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="light",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0)])
+        attacker, target = g.ships["1"], g.ships["2"]
+        attacker.hp = 5000.0
+        target.hp = 1.0
+        self.assertTrue(g.activate_weapon("1"))
+        g._combat(attacker, game.TICK_DT)
+        self.assertAlmostEqual(attacker.hp, 5002.0, places=3)
+
+    def test_light_laser_does_not_heal_through_shield_or_from_missiles(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="light",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0)])
+        attacker, target = g.ships["1"], g.ships["2"]
+        attacker.hp = 5000.0
+        target.shield = "regen"
+        target.shield_phase = "active"
+        target.shield_hp = 1000.0
+        self.assertTrue(g.activate_weapon("1"))
+        g._combat(attacker, game.TICK_DT)
+        self.assertEqual(attacker.hp, 5000.0)
+
+        attacker.hp = 4000.0
+        attacker.target_id = None
+        target.x = 500.0
+        attacker.fire_ticks = 0
+        missile = game.Missile(
+            id=99, from_id="2", x=50.0, y=0.0, dest_x=0.0, dest_y=0.0,
+            weapon="dart_launcher", speed=0.0, damage=1.0, blast=0.0,
+            hp=1000.0, max_hp=1000.0,
+        )
+        g.missiles.append(missile)
+        g._combat(attacker, game.TICK_DT)
+        self.assertLess(missile.hp, missile.max_hp)
+        self.assertEqual(attacker.hp, 4000.0)
+
+    def test_weapon_effect_duration_and_cooldown_start_at_activation(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="dark",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (500.0, 0.0)])
+        self.assertTrue(g.activate_weapon("1"))
+        ship = g.ships["1"]
+        for _ in range(round(32.0 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(ship.weapon_effect_phase, "cooldown")
+        self.assertEqual(ship.weapon_effect_ticks, 0)
+        self.assertGreater(ship.weapon_effect_cd_ticks, 0)
+        for _ in range(round(28.0 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(ship.weapon_effect_phase, "ready")
+        self.assertEqual(ship.weapon_effect_cd_ticks, 0)

@@ -200,8 +200,28 @@ export const MODULE_VARIANTS: Record<string, readonly ('light' | 'dark')[]> = {
   rocket: ['light', 'dark'],
   cerb_drone: ['light', 'dark'],
 };
-// 接口占位：基础效果 + 变种附加属性/光环，后续在此注册数值与 aura。
-export const VARIANT_EFFECTS: Record<string, { statAdd?: Record<string, number>; auras?: string[] }> = {};
+export interface VariantActivation {
+  duration: number;
+  cooldown: number;
+  damageMultiplier?: number;
+  healRatePct?: number;
+}
+
+export interface VariantEffect {
+  statAdd?: Record<string, number>;
+  auras?: string[];
+  activation?: VariantActivation;
+}
+
+// 基础效果与变种附加效果叠加。键格式为“基础模组 key:变种”。
+export const VARIANT_EFFECTS: Record<string, VariantEffect> = {
+  'laser:light': {
+    activation: { duration: 40, cooldown: 60, healRatePct: 200 },
+  },
+  'laser:dark': {
+    activation: { duration: 32, cooldown: 60, damageMultiplier: 3 },
+  },
+};
 export function moduleDisplayName(label: string, variant: ModuleVariant): string {
   if (variant === 'light') return `光物质·${label}`;
   if (variant === 'dark') return `暗物质·${label}`;

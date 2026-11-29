@@ -214,6 +214,8 @@ async def game_loop() -> None:
                     g.apply_pending(player.ship_id, msg.get("waypoint"))
                 elif msg.get("type") == "activate_shield" and player.ship_id:
                     g.activate_shield(player.ship_id)
+                elif msg.get("type") == "activate_weapon" and player.ship_id:
+                    g.activate_weapon(player.ship_id)
                 elif msg.get("type") == "toggle_chain_mode" and player.ship_id:
                     g.toggle_chain_mode(player.ship_id)
                 elif msg.get("type") == "activate_module" and player.ship_id:
@@ -442,7 +444,8 @@ async def handler(ws) -> None:
                         player.drone_modules = drones
                         player.drone_module_variants = variants
                         await broadcast_lobby()
-            elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
+            elif mtype in ("cmd", "pending", "activate_shield", "activate_weapon",
+                           "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",
                            "cancel_destiny", "set_bond_target", "cancel_bond",
                            "set_rocket_target", "cancel_rocket",
