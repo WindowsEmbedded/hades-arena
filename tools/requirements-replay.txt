@@ -1,2 +1,0 @@
-mitmproxy>=10,<13
-cryptography>=42.0

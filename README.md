@@ -26,64 +26,6 @@
 
 **交互/表现**：底部 HUD（生命/护盾/模组图标与冷却、点击激活）、F1 目标详情弹窗、选中目标的攻击目标金色虚线、射程圆（选中显示 / Alt 全图）、缩放平滑无抖动、舰船贴图染色（己方天蓝 `#80D8FB`、敌方 `#FF608E`、冥犬 `#FEAFCD`）。
 
-## 回放：服务器录制 + 原版 Hades' Star 注入（实验）
-
-- **服务端中立录制**：大厅房主勾选「保存回放」后开战，服务端每局用固定 seed 运行，
-  把指令与 10Hz 快照写入 `replays/<时间>-<match>.harena.jsonl.gz`（gzip JSONL，
-  含元数据/指令/帧/名次，目录与保留数量可用 `HS_REPLAY_DIR` / `HS_REPLAY_KEEP` 配置）。
-- **原版蓝星回放工具链（开发中）**：目标是把录制对局转成原版 Hades' Star 客户端
-  能播放的真实蓝星回放，并在 Steam 客户端打开回放时通过本地代理注入。真实回放
-  格式未知，先用录制代理抓包确定：
-
-  ```bash
-  pip install -r tools/requirements-replay.txt   # cryptography（生成CA）+ mitmproxy（解密）
-  python tools/replay_proxy.py --init-ca         # 立即生成 ~/.hades-proxy/ 下的 CA（不依赖 mitmproxy 首启）
-  python tools/replay_proxy.py --mode record --port 8899  # 开代理，信任证书后原版播放一次真实回放
-  python tools/analyze_captures.py captures               # 汇总请求，定位回放接口
-  python tools/replay_proxy.py --mode inject --match "<回放路径片段>" --replay <本地回放文件>
-  ```
-
-  record/inject 启动时会自动确保证书存在（缺失即生成）；Windows 上把
-  `~/.hades-proxy/mitmproxy-ca-cert.p12` 装入「受信任的根证书颁发机构」即可。
-
-  抓包/格式进展见 [docs/replay-format.md](docs/replay-format.md)。
-
-- **Wine 通用网络 hook（客户端自定义加密时）**：客户端不走系统代理、底层又是
-  自定义加密时，代理抓不到明文，先用 hook 记录**线格式收发全景**（时间/方向/
-  对端/大小/内容预览），定位回放下发发生在哪条连接、报文多大：
-
-  ```bash
-  python tools/wine_capture.py --build                         # 编译 hook（一次）
-  python tools/wine_capture.py -- wine "/path/to/Steam.exe"    # 带 hook 启动（wine 整树生效）
-  # 在游戏里打开一次真实蓝星回放，结束后用：
-  python tools/analyze_wine_capture.py captures/wine/<会话>.jsonl
-  ```
-
-  自定义加密下这里记到的是密文；拿到“何时/多大/哪个对端”后，再决定在客户端
-  哪一层 hook 拿解密后的回放数据。
-
-- **解密后回放抓取（利用已有逆向 dump）**：逆向报告确认回放走
-  `LogicMessagePartialReplayResponse`（ID 20032，含 `CompressedReplayData` 分片 +
-  `IsFinalChunk`），由 `client_lib.LogicMessageReplayResponseHandler.HandleMessage`
-  拼装；该函数在消息**解密后**才被调用。客户端已加载游戏后运行：
-
-  ```bash
-  注意：游戏必须用 `python tools/wine_capture.py -- wine ...` 启动
-  （预加载会设置 PR_SET_PTRACER_ANY，否则本机 Yama ptrace_scope=1 拒绝 gdb 附加）。
-
-  ```bash
-  python tools/wine_replay_hook.py --hardware   # 硬件断点更稳；自动找 PID 并生成 gdb 脚本
-  gdb -q -p <PID> -x captures/replay/hook.py
-  (gdb) continue
-  # 在游戏里打开一次真实蓝星回放；结束后 gdb 按 Ctrl+C，再输入 quit
-  ```
-
-  抓到的分片在 `captures/replay/partial_*.bin`（`events.jsonl` 记录顺序与
-  `final` 标志），这是解密后的压缩回放数据，可离线拼装/解压，无需破解 AES。
-  （gdb 若停在 `SIGUSR1` 属 Wine 内部信号：脚本已自动“不停止、透传”；
-  若在信号提示符处，先输入 `handle SIGUSR1 nostop noprint pass` 再 `continue`。）
-
-
 ## 快速开始
 
 依赖：Node.js、Python 3.10+；桌面端需 Electron。
@@ -128,7 +70,7 @@ npm start                           # 构建前端并启动：Python 服务器 +
 ## 测试
 
 ```bash
-.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元测试（210 个）
+.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元测试（198 个）
 npm run build                                        # TypeScript 编译
 ```
 
