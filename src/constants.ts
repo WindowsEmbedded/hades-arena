@@ -182,6 +182,15 @@ export const CERBERUS_COLOR = '#FEAFCD';
 
 export const WEAPON_KEYS = Object.keys(WEAPONS) as WeaponKey[];
 
+// 大厅模组图标选择项。variant 预留给 2026.1 光物质/暗物质变种。
+export type ModuleVariant = 'base' | 'light' | 'dark';
+export interface LoadoutOption {
+  key: string;
+  label: string;
+  icon: string;
+  variant: ModuleVariant;
+}
+
 export const COLORS = [
   '#e5484d', '#3e9b4f', '#3b82f6', '#f5a524',
   '#a855f7', '#14b8a6', '#f97316', '#ec4899',

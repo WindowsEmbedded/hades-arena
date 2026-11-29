@@ -1,4 +1,8 @@
-import { WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS, DRONE_MODULES, DRONE_MODULE_KEYS } from './constants.js';
+import {
+  WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS,
+  DRONE_MODULES, DRONE_MODULE_KEYS, MODULE_ICONS, DRONE_MODULE_ICONS,
+  LoadoutOption, WeaponKey,
+} from './constants.js';
 
 function $<T extends HTMLElement>(doc: Document, id: string): T {
   const el = doc.getElementById(id);
@@ -16,6 +20,14 @@ interface LobbyState {
   spectator_count?: number;
 }
 
+type SlotKind = 'weapon' | 'shield' | 'combat' | 'drone';
+
+interface SlotDef {
+  kind: SlotKind;
+  index: number;
+  label: string;
+}
+
 export class Lobby {
   private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
@@ -26,12 +38,13 @@ export class Lobby {
   private onDroneChange?: (slot: number, module: string) => void;
   private onSpectate?: (url: string, name: string) => void;
 
+  private readonly doc: Document;
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
-  private weapon: HTMLSelectElement;
-  private shield: HTMLSelectElement;
-  private moduleSelects: HTMLSelectElement[] = [];
-  private droneSelects: HTMLSelectElement[] = [];
+  private slotBar: HTMLDivElement;
+  private slotTitle: HTMLDivElement;
+  private moduleStripWrap: HTMLDivElement;
+  private moduleStrip: HTMLDivElement;
   private connectBtn: HTMLButtonElement;
   private spectateBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
@@ -42,6 +55,22 @@ export class Lobby {
   private playerList: HTMLUListElement;
   private testWindowBtn: HTMLButtonElement;
   private myId = 0;
+
+  private slots: SlotDef[] = [
+    { kind: 'weapon', index: 0, label: '武器' },
+    { kind: 'shield', index: 0, label: '护盾' },
+    { kind: 'combat', index: 0, label: '战斗1' },
+    { kind: 'combat', index: 1, label: '战斗2' },
+    { kind: 'combat', index: 2, label: '战斗3' },
+    { kind: 'combat', index: 3, label: '战斗4' },
+    { kind: 'drone', index: 0, label: '无人机1' },
+    { kind: 'drone', index: 1, label: '无人机2' },
+  ];
+  private activeSlot = 0;
+  private weaponKey = 'battery';
+  private shieldKey = 'none';
+  private combatKeys = ['', '', '', ''];
+  private droneKeys = ['', ''];
 
   constructor(doc: Document, opts: {
     autojoin: boolean;
@@ -57,12 +86,13 @@ export class Lobby {
     onDroneChange?: (slot: number, module: string) => void;
     onSpectate?: (url: string, name: string) => void;
   }) {
+    this.doc = doc;
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
-    this.weapon = $(doc, 'weapon');
-    this.shield = $(doc, 'shield');
-    this.moduleSelects = [1, 2, 3, 4].map((n) => $(doc, `module${n}`));
-    this.droneSelects = [1, 2].map((n) => $(doc, `drone${n}`));
+    this.slotBar = $(doc, 'slotBar');
+    this.slotTitle = $(doc, 'slotTitle');
+    this.moduleStripWrap = $(doc, 'moduleStripWrap');
+    this.moduleStrip = $(doc, 'moduleStrip');
     this.connectBtn = $(doc, 'connectBtn');
     this.spectateBtn = $(doc, 'spectateBtn');
     this.statusEl = $(doc, 'status');
@@ -81,58 +111,12 @@ export class Lobby {
     this.onDroneChange = opts.onDroneChange;
     this.onSpectate = opts.onSpectate;
 
-    this.weapon.replaceChildren();
-    for (const key of WEAPON_KEYS) {
-      if (WEAPONS[key].hidden) continue;
-      const opt = doc.createElement('option');
-      opt.value = key;
-      opt.textContent = `${WEAPONS[key].label}（15 级）`;
-      this.weapon.appendChild(opt);
+    if (opts.defaultWeapon && (WEAPON_KEYS as string[]).includes(opts.defaultWeapon)
+        && !WEAPONS[opts.defaultWeapon as WeaponKey]?.hidden) {
+      this.weaponKey = opts.defaultWeapon;
     }
-    if (opts.defaultWeapon && (WEAPON_KEYS as string[]).includes(opts.defaultWeapon)) {
-      this.weapon.value = opts.defaultWeapon;
-    }
-    this.shield.replaceChildren();
-    for (const val of Object.keys(SHIELDS)) {
-      const opt = doc.createElement('option');
-      opt.value = val;
-      opt.textContent = SHIELDS[val]?.label ?? val;
-      this.shield.appendChild(opt);
-    }
-    if (opts.defaultShield) this.shield.value = opts.defaultShield;
-    for (const [i, sel] of this.moduleSelects.entries()) {
-      sel.replaceChildren();
-      const empty = doc.createElement('option');
-      empty.value = '';
-      empty.textContent = '无';
-      sel.appendChild(empty);
-      for (const key of COMBAT_MODULE_KEYS) {
-        const opt = doc.createElement('option');
-        opt.value = key;
-        opt.textContent = COMBAT_MODULES[key].label;
-        sel.appendChild(opt);
-      }
-      sel.addEventListener('change', () => {
-        this.updateModuleOptions();
-        this.onModuleChange?.(i, sel.value);
-      });
-    }
-    for (const [i, sel] of this.droneSelects.entries()) {
-      sel.replaceChildren();
-      const empty = doc.createElement('option');
-      empty.value = '';
-      empty.textContent = '无';
-      sel.appendChild(empty);
-      for (const key of DRONE_MODULE_KEYS) {
-        const opt = doc.createElement('option');
-        opt.value = key;
-        opt.textContent = DRONE_MODULES[key].label;
-        sel.appendChild(opt);
-      }
-      sel.addEventListener('change', () => {
-        this.updateDroneOptions();
-        this.onDroneChange?.(i, sel.value);
-      });
+    if (opts.defaultShield && SHIELDS[opts.defaultShield]) {
+      this.shieldKey = opts.defaultShield;
     }
     if (opts.defaultName) this.playerName.value = opts.defaultName;
 
@@ -157,11 +141,10 @@ export class Lobby {
     this.connectBtn.addEventListener('click', () => {
       const url = this.serverAddr.value.trim() || 'ws://localhost:8765';
       const name = this.playerName.value.trim() || '玩家';
-      const weapon = this.weapon.value;
-      const shield = this.shield.value;
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
-      this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
+      this.onConnectClick?.(url, name, this.weaponKey, this.shieldKey,
+                             this.combatKeys.slice(), this.droneKeys.slice());
     });
 
     this.spectateBtn.addEventListener('click', () => {
@@ -177,21 +160,17 @@ export class Lobby {
     });
 
     this.testWindowBtn.addEventListener('click', () => {
-      this.onTestWindow?.(this.weapon.value);
+      this.onTestWindow?.(this.weaponKey);
     });
 
-    this.weapon.addEventListener('change', () => {
-      this.onWeaponChange?.(this.weapon.value);
-    });
-    this.shield.addEventListener('change', () => {
-      this.onShieldChange?.(this.shield.value);
-    });
-    this.updateModuleOptions();
+    this.renderAll();
 
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
-      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(), this.weapon.value, this.shield.value, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
+      this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(),
+                             this.weaponKey, this.shieldKey,
+                             this.combatKeys.slice(), this.droneKeys.slice());
     }
   }
 
@@ -199,24 +178,185 @@ export class Lobby {
     this.myId = id;
   }
 
-  private updateModuleOptions(): void {
-    const chosen = this.moduleSelects.map((s) => s.value).filter(Boolean);
-    for (const sel of this.moduleSelects) {
-      for (const opt of [...sel.options]) {
-        if (opt.value === '') continue;
-        opt.disabled = chosen.includes(opt.value) && sel.value !== opt.value;
-      }
+  private valueForSlot(def: SlotDef): string {
+    if (def.kind === 'weapon') return this.weaponKey;
+    if (def.kind === 'shield') return this.shieldKey;
+    if (def.kind === 'combat') return this.combatKeys[def.index] || '';
+    return this.droneKeys[def.index] || '';
+  }
+
+  private setValueForSlot(def: SlotDef, key: string): void {
+    if (def.kind === 'weapon') {
+      this.weaponKey = key;
+    } else if (def.kind === 'shield') {
+      this.shieldKey = key;
+    } else if (def.kind === 'combat') {
+      this.combatKeys[def.index] = key;
+    } else {
+      this.droneKeys[def.index] = key;
     }
   }
 
-  private updateDroneOptions(): void {
-    const chosen = this.droneSelects.map((s) => s.value).filter(Boolean);
-    for (const sel of this.droneSelects) {
-      for (const opt of [...sel.options]) {
-        if (opt.value === '') continue;
-        opt.disabled = chosen.includes(opt.value) && sel.value !== opt.value;
-      }
+  private moduleLabel(def: SlotDef, key: string): string {
+    if (def.kind === 'weapon') return WEAPONS[key as WeaponKey]?.label ?? key;
+    if (def.kind === 'shield') return SHIELDS[key]?.label ?? key;
+    if (def.kind === 'combat') return key ? (COMBAT_MODULES[key]?.label ?? key) : '无';
+    return key ? (DRONE_MODULES[key]?.label ?? key) : '无';
+  }
+
+  private moduleIcon(def: SlotDef, key: string): string {
+    if (!key || key === 'none') return '';
+    if (def.kind === 'drone') return DRONE_MODULE_ICONS[key] ?? '';
+    return MODULE_ICONS[key] ?? '';
+  }
+
+  private optionsForSlot(def: SlotDef): LoadoutOption[] {
+    if (def.kind === 'weapon') {
+      return WEAPON_KEYS
+        .filter((key) => !WEAPONS[key].hidden)
+        .map((key) => ({
+          key,
+          label: WEAPONS[key].label,
+          icon: MODULE_ICONS[key] ?? '',
+          variant: 'base' as const,
+        }));
     }
+    if (def.kind === 'shield') {
+      return Object.keys(SHIELDS).map((key) => ({
+        key,
+        label: SHIELDS[key]?.label ?? key,
+        icon: key === 'none' ? '' : (MODULE_ICONS[key] ?? ''),
+        variant: 'base' as const,
+      }));
+    }
+    if (def.kind === 'combat') {
+      return [
+        { key: '', label: '无', icon: '', variant: 'base' as const },
+        ...COMBAT_MODULE_KEYS.map((key) => ({
+          key,
+          label: COMBAT_MODULES[key].label,
+          icon: MODULE_ICONS[key] ?? '',
+          variant: 'base' as const,
+        })),
+      ];
+    }
+    return [
+      { key: '', label: '无', icon: '', variant: 'base' as const },
+      ...DRONE_MODULE_KEYS.map((key) => ({
+        key,
+        label: DRONE_MODULES[key].label,
+        icon: DRONE_MODULE_ICONS[key] ?? '',
+        variant: 'base' as const,
+      })),
+    ];
+  }
+
+  private usedByOtherSlot(def: SlotDef, key: string): boolean {
+    if (!key || (def.kind !== 'combat' && def.kind !== 'drone')) return false;
+    const values = def.kind === 'combat' ? this.combatKeys : this.droneKeys;
+    return values.some((v, i) => i !== def.index && v === key);
+  }
+
+  private chooseActiveOption(key: string): void {
+    const def = this.slots[this.activeSlot];
+    const old = this.valueForSlot(def);
+    this.setValueForSlot(def, key);
+    if (old !== key) {
+      if (def.kind === 'weapon') this.onWeaponChange?.(key);
+      else if (def.kind === 'shield') this.onShieldChange?.(key);
+      else if (def.kind === 'combat') this.onModuleChange?.(def.index, key);
+      else this.onDroneChange?.(def.index, key);
+    }
+    this.renderAll();
+  }
+
+  private renderSlotBar(): void {
+    this.slotBar.replaceChildren();
+    for (const [i, def] of this.slots.entries()) {
+      const value = this.valueForSlot(def);
+      const btn = this.doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'slotBtn' + (i === this.activeSlot ? ' active' : '');
+      btn.title = `${def.label}：${this.moduleLabel(def, value)}`;
+      btn.setAttribute('aria-label', btn.title);
+      btn.setAttribute('aria-pressed', String(i === this.activeSlot));
+
+      const icon = this.doc.createElement('span');
+      icon.className = 'slotIcon';
+      const src = this.moduleIcon(def, value);
+      if (src) {
+        const img = this.doc.createElement('img');
+        img.src = src;
+        img.alt = '';
+        img.draggable = false;
+        icon.appendChild(img);
+      } else {
+        const empty = this.doc.createElement('span');
+        empty.className = 'slotEmpty';
+        empty.textContent = value && value !== 'none' ? '+' : (def.kind === 'shield' ? '∅' : '+');
+        icon.appendChild(empty);
+      }
+      const name = this.doc.createElement('span');
+      name.className = 'slotName';
+      name.textContent = def.label;
+      btn.appendChild(icon);
+      btn.appendChild(name);
+      btn.addEventListener('click', () => {
+        this.activeSlot = i;
+        this.moduleStripWrap.scrollLeft = 0;
+        this.renderAll();
+      });
+      this.slotBar.appendChild(btn);
+    }
+  }
+
+  private renderModuleStrip(): void {
+    const def = this.slots[this.activeSlot];
+    const current = this.valueForSlot(def);
+    this.slotTitle.textContent = `${def.label} · ${this.moduleLabel(def, current)}`;
+    this.moduleStrip.replaceChildren();
+
+    for (const option of this.optionsForSlot(def)) {
+      const selected = option.key === current;
+      const disabled = this.usedByOtherSlot(def, option.key) && !selected;
+      const tile = this.doc.createElement('button');
+      tile.type = 'button';
+      tile.className = 'loadoutTile' + (selected ? ' selected' : '')
+        + (disabled ? ' disabled' : '');
+      tile.disabled = disabled;
+      tile.title = option.label;
+      tile.setAttribute('aria-label', `${def.label}：${option.label}`);
+      tile.setAttribute('aria-pressed', String(selected));
+
+      const icon = this.doc.createElement('span');
+      icon.className = 'tileIcon';
+      if (option.icon) {
+        const img = this.doc.createElement('img');
+        img.src = option.icon;
+        img.alt = option.label;
+        img.draggable = false;
+        img.loading = 'lazy';
+        icon.appendChild(img);
+      } else {
+        const glyph = this.doc.createElement('span');
+        glyph.className = 'noneGlyph';
+        glyph.textContent = '∅';
+        icon.appendChild(glyph);
+      }
+      const name = this.doc.createElement('span');
+      name.className = 'tileName' + (selected ? ' show' : '');
+      name.textContent = option.label;
+
+      tile.appendChild(icon);
+      tile.appendChild(name);
+      tile.addEventListener('click', () => this.chooseActiveOption(option.key));
+      this.moduleStrip.appendChild(tile);
+    }
+  }
+
+  private renderAll(): void {
+    this.renderSlotBar();
+    this.renderModuleStrip();
   }
 
   render(state: LobbyState): void {
@@ -242,18 +382,20 @@ export class Lobby {
     this.hostControls.style.display = state.status === 'playing' ? 'none'
       : isHost ? 'block' : 'none';
     this.targetCount.value = String(state.target_count);
+
     const me = state.players.find((p) => p.id === this.myId);
-    if (me && me.combat_modules) {
-      for (const [i, sel] of this.moduleSelects.entries()) {
-        sel.value = me.combat_modules[i] || '';
-      }
-      this.updateModuleOptions();
-    }
-    if (me && me.drone_modules) {
-      for (const [i, sel] of this.droneSelects.entries()) {
-        sel.value = me.drone_modules[i] || '';
-      }
-      this.updateDroneOptions();
+    if (me) {
+      if (me.weapon && WEAPONS[me.weapon as WeaponKey]) this.weaponKey = me.weapon;
+      if (me.shield && SHIELDS[me.shield]) this.shieldKey = me.shield;
+      this.combatKeys = [0, 1, 2, 3].map((i) => {
+        const key = me.combat_modules?.[i] || '';
+        return key && COMBAT_MODULES[key] ? key : '';
+      });
+      this.droneKeys = [0, 1].map((i) => {
+        const key = me.drone_modules?.[i] || '';
+        return key && DRONE_MODULES[key] ? key : '';
+      });
+      this.renderAll();
     }
 
     if (state.status === 'playing') {
