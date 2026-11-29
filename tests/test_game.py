@@ -1329,7 +1329,7 @@ class BlastShieldTest(unittest.TestCase):
         self.assertEqual(s1.hp, 10000.0)
         self.assertEqual(s2.hp, 10000.0)
 
-    def test_blast_shield_same_team_aoe_not_reduced(self):
+    def test_blast_shield_same_team_aoe_is_ignored(self):
         g = make_game(["rocket_launcher", "battery", "battery"],
                       positions=[(0.0, 0.0), (50.0, 0.0), (100.0, 0.0)],
                       shields=["none", "blast", "none"])
@@ -1340,9 +1340,18 @@ class BlastShieldTest(unittest.TestCase):
                           weapon="rocket_launcher", speed=25.0, damage=9850.0, blast=120.0,
                           hp=1000.0, max_hp=1000.0)
         g._explode_missile(ms)
-        self.assertEqual(b.shield_hp, 20000.0)  # not reduced
-        self.assertAlmostEqual(b.hp, 10000.0 - 9850.0, places=1)
+        self.assertEqual(b.shield_hp, 20000.0)  # friendly fire is disabled
+        self.assertEqual(b.hp, 10000.0)
         self.assertAlmostEqual(c.hp, 10000.0 - 9850.0, places=1)
+        suppressed = game.Missile(
+            id=2, from_id="1", x=100.0, y=0.0,
+            dest_x=100.0, dest_y=0.0, weapon="rocket_launcher",
+            speed=25.0, damage=9850.0, blast=120.0, hp=1000.0,
+            max_hp=1000.0, suppression_damage=2500.0,
+            suppression_blast=80.0,
+        )
+        g._destroy_missile(suppressed, a)
+        self.assertEqual(b.hp, 10000.0)
 
     def test_blast_shield_snapshot(self):
         g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (300.0, 0.0)],
@@ -2888,3 +2897,106 @@ class VariantModuleTest(unittest.TestCase):
             g.update()
         self.assertEqual(ship.weapon_effect_phase, "ready")
         self.assertEqual(ship.weapon_effect_cd_ticks, 0)
+
+
+class RocketVariantTest(unittest.TestCase):
+    def make_rocket_game(self, variant, third_player=False):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="rocket_launcher",
+                            weapon_variant=variant, shield="none",
+                            combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        positions = [(0.0, 0.0), (200.0, 0.0)]
+        if third_player:
+            players.append(SimpleNamespace(
+                id=3, name="P3", weapon="battery", shield="none",
+                combat_modules=[], drone_modules=[]))
+            positions.append((220.0, 0.0))
+        return game.Game(
+            players, spawn_positions=positions, enable_center_damage=False)
+
+    def test_dark_rocket_launches_three_parallel_identical_missiles(self):
+        g = self.make_rocket_game("dark")
+        g.update()
+        missiles = sorted(
+            (ms for ms in g.missiles if ms.weapon == "rocket_launcher"),
+            key=lambda ms: ms.y,
+        )
+        self.assertEqual(len(missiles), 3)
+        self.assertEqual(len({ms.id for ms in missiles}), 3)
+        self.assertEqual([round(ms.y, 1) for ms in missiles], [-60.0, 0.0, 60.0])
+        self.assertEqual([round(ms.dest_y, 1) for ms in missiles], [-60.0, 0.0, 60.0])
+        for ms in missiles:
+            self.assertEqual(ms.variant, "dark")
+            self.assertAlmostEqual(ms.damage, game.WEAPONS["rocket_launcher"]["missile"]["damage"])
+            self.assertEqual(ms.hp, game.WEAPONS["rocket_launcher"]["missile"]["hp"])
+            self.assertEqual(ms.speed, game.WEAPONS["rocket_launcher"]["missile"]["speed"])
+            self.assertEqual(ms.blast, game.WEAPONS["rocket_launcher"]["missile"]["blast"])
+            self.assertEqual(ms.suppression_damage, 2500.0)
+        snap = g.snapshot()["missiles"]
+        self.assertEqual({m["variant"] for m in snap}, {"dark"})
+
+    def test_normal_and_light_rocket_launch_one_missile(self):
+        for variant in ("none", "light"):
+            with self.subTest(variant=variant):
+                g = self.make_rocket_game(variant)
+                g.update()
+                missiles = [ms for ms in g.missiles if ms.weapon == "rocket_launcher"]
+                self.assertEqual(len(missiles), 1)
+                self.assertEqual(missiles[0].variant, variant)
+                self.assertEqual(
+                    missiles[0].area_heal_total,
+                    2000.0 if variant == "light" else 0.0,
+                )
+                snap = next(
+                    m for m in g.snapshot()["missiles"]
+                    if m["weapon"] == "rocket_launcher"
+                )
+                self.assertEqual(snap["variant"], variant)
+                self.assertEqual(
+                    snap["area_heal_total"],
+                    2000.0 if variant == "light" else 0.0,
+                )
+
+    def test_light_rocket_heals_all_wounded_friendlies_and_redistributes(self):
+        g = self.make_rocket_game("light", third_player=True)
+        g.ships["1"].team = 1
+        g.ships["2"].team = 2
+        g.ships["3"].team = 1
+        g.ships["2"].emp_ticks = 1000
+        friendly = g.ships["3"]
+        friendly.hp = 9900.0
+        drone = game.Ship(
+            id="d-test", player_id=0, name="维修无人机",
+            weapon="", color="#80D8FB", x=210.0, y=0.0,
+            hp=100.0, max_hp=5000.0,
+        )
+        drone.team = 1
+        drone.drone_type = "repair"
+        drone.drone_owner = "1"
+        drone.drone_lifetime_ticks = 1000
+        g.ships[drone.id] = drone
+        g.update()
+        missile = next(ms for ms in g.missiles if ms.weapon == "rocket_launcher")
+        g.ships["2"].x = 1000.0  # successful explosion with no enemy in range
+        g._explode_missile(missile)
+        self.assertEqual(friendly.hp, friendly.max_hp)
+        self.assertAlmostEqual(drone.hp, 2000.0, places=3)
+        repairs = [e for e in g.events if e.get("source") == "light_rocket"]
+        self.assertEqual(len(repairs), 2)
+        self.assertAlmostEqual(sum(e["amount"] for e in repairs), 2000.0, places=1)
+
+    def test_destroyed_light_rocket_does_not_heal(self):
+        g = self.make_rocket_game("light", third_player=True)
+        g.ships["1"].team = 1
+        g.ships["2"].team = 2
+        g.ships["3"].team = 1
+        g.ships["2"].emp_ticks = 1000
+        g.ships["3"].hp = 5000.0
+        g.ships["3"].emp_ticks = 1000
+        g.update()
+        missile = next(ms for ms in g.missiles if ms.weapon == "rocket_launcher")
+        g._destroy_missile(missile, g.ships["1"])
+        self.assertEqual(g.ships["3"].hp, 5000.0)

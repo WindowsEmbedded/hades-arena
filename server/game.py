@@ -75,6 +75,13 @@ VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
             "heal_rate_pct": 200.0,
         },
     },
+    ("weapon", "rocket_launcher", "dark"): {
+        "extra_projectile_strengths": [1.0, 1.0],
+        "lane_offset_au": 60.0,
+    },
+    ("weapon", "rocket_launcher", "light"): {
+        "explosion_heal_total": 2000.0,
+    },
 }
 
 
@@ -655,6 +662,8 @@ class Missile:
     emp_ticks: int = 0
     is_bomb: bool = False
     bomb_trigger_ticks: int = 0
+    variant: str = "none"
+    area_heal_total: float = 0.0
 
 
 class Game:
@@ -1368,10 +1377,13 @@ class Game:
         return compose_module_stats(
             WEAPONS[ship.weapon], "weapon", ship.weapon, ship.weapon_variant)
 
+    def _weapon_variant_effect(self, ship: Ship) -> Dict[str, Any]:
+        """Return additive weapon-variant behavior configured for this ship."""
+        return VARIANT_EFFECTS.get(("weapon", ship.weapon, ship.weapon_variant), {})
+
     def _weapon_activation(self, ship: Ship) -> Dict[str, Any]:
         """Return the active-variant descriptor, or an empty mapping."""
-        effect = VARIANT_EFFECTS.get(("weapon", ship.weapon, ship.weapon_variant), {})
-        return effect.get("activation") or {}
+        return self._weapon_variant_effect(ship).get("activation") or {}
 
     def _weapon_effect_active(self, ship: Ship) -> bool:
         return ship.weapon_effect_phase == "active" and bool(self._weapon_activation(ship))
@@ -1776,19 +1788,31 @@ class Game:
 
     def _launch_missile(self, ship: Ship, tgt: Ship, w: Dict[str, Any]) -> None:
         ms = w["missile"]
-        self._missile_id += 1
-        self.missiles.append(Missile(
-            id=self._missile_id,
-            from_id=ship.id,
-            x=ship.x, y=ship.y,
-            dest_x=tgt.x, dest_y=tgt.y,
-            weapon=ship.weapon,
-            speed=ms["speed"], damage=ms["damage"] * ship.damage_mult,
-            blast=ms["blast"], hp=ms["hp"],
-            max_hp=ms["hp"],
-            suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
-            suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
-        ))
+        effect = self._weapon_variant_effect(ship)
+        extra_strengths = [float(v) for v in effect.get("extra_projectile_strengths", [])]
+        strengths = [1.0, *extra_strengths]
+        lane_offset = float(effect.get("lane_offset_au", 0.0))
+        dx, dy = tgt.x - ship.x, tgt.y - ship.y
+        distance = math.hypot(dx, dy) or 1.0
+        px, py = -dy / distance, dx / distance
+        heal_total = float(effect.get("explosion_heal_total", 0.0))
+        for index, strength in enumerate(strengths):
+            lane = (index - (len(strengths) - 1) / 2.0) * lane_offset
+            self._missile_id += 1
+            self.missiles.append(Missile(
+                id=self._missile_id,
+                from_id=ship.id,
+                x=ship.x + px * lane, y=ship.y + py * lane,
+                dest_x=tgt.x + px * lane, dest_y=tgt.y + py * lane,
+                weapon=ship.weapon,
+                speed=ms["speed"], damage=ms["damage"] * ship.damage_mult * strength,
+                blast=ms["blast"], hp=ms["hp"],
+                max_hp=ms["hp"],
+                suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
+                suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
+                variant=ship.weapon_variant,
+                area_heal_total=heal_total,
+            ))
         self.events.append({"kind": "missile_launch", "from": ship.id,
                             "to": tgt.id, "weapon": ship.weapon})
 
@@ -1837,19 +1861,70 @@ class Game:
     def _explode_missile(self, ms: Missile) -> None:
         self.events.append({"kind": "missile_hit", "x": ms.dest_x, "y": ms.dest_y,
                             "weapon": ms.weapon, "from": ms.from_id})
-        dmg = self._reduce_aoe(ms.dest_x, ms.dest_y, self._missile_team(ms), ms.damage)
+        source_team = self._missile_team(ms)
+        dmg = self._reduce_aoe(ms.dest_x, ms.dest_y, source_team, ms.damage)
         for ship in self.ships.values():
             if (ship.alive and ship.id != ms.from_id
+                    and (source_team is None or ship.team != source_team)
                     and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast):
                 self._apply_damage(ship, dmg)
+        if ms.weapon == "rocket_launcher" and ms.area_heal_total > 0:
+            self._heal_rocket_explosion(ms, source_team)
+
+    def _heal_rocket_explosion(self, ms: Missile, source_team: Optional[int]) -> None:
+        """Spread the Light Rocket healing budget over wounded allies in range.
+
+        Healing is divided evenly among all wounded friendly ships/drones. When
+        one target cannot use its full share because it reached max HP, the
+        unused budget is redistributed among the remaining wounded targets.
+        """
+        if source_team is None:
+            return
+        candidates = sorted(
+            (ship for ship in self.ships.values()
+             if (ship.alive and ship.team == source_team and ship.hp < ship.max_hp
+                 and _dist(ship.x, ship.y, ms.dest_x, ms.dest_y) <= ms.blast)),
+            key=lambda ship: ship.id,
+        )
+        recipients = list(candidates)
+        healed_by_id: Dict[str, float] = {}
+        budget = float(ms.area_heal_total)
+        while candidates and budget > 1e-9:
+            share = budget / len(candidates)
+            applied = 0.0
+            remaining: List[Ship] = []
+            for ship in candidates:
+                give = min(share, max(0.0, ship.max_hp - ship.hp))
+                if give > 0:
+                    ship.hp += give
+                    budget -= give
+                    applied += give
+                    healed_by_id[ship.id] = healed_by_id.get(ship.id, 0.0) + give
+                if ship.hp < ship.max_hp:
+                    remaining.append(ship)
+            if applied <= 1e-9:
+                break
+            candidates = remaining
+        for ship in recipients:
+            amount = healed_by_id.get(ship.id, 0.0)
+            if amount > 0:
+                self.events.append({
+                    "kind": "repair",
+                    "from": ms.from_id,
+                    "to": ship.id,
+                    "amount": round(amount, 1),
+                    "source": "light_rocket",
+                })
 
     def _destroy_missile(self, ms: Missile, shooter: Ship) -> None:
         self.events.append({"kind": "missile_destroyed", "x": ms.x, "y": ms.y,
                             "weapon": ms.weapon})
         if ms.suppression_damage > 0:
-            dmg = self._reduce_aoe(ms.x, ms.y, self._missile_team(ms), ms.suppression_damage)
+            source_team = self._missile_team(ms)
+            dmg = self._reduce_aoe(ms.x, ms.y, source_team, ms.suppression_damage)
             for ship in self.ships.values():
                 if (ship.alive and ship.id != ms.from_id
+                        and (source_team is None or ship.team != source_team)
                         and _dist(ship.x, ship.y, ms.x, ms.y) <= ms.suppression_blast):
                     self._apply_damage(ship, dmg)
 
@@ -2667,6 +2742,8 @@ class Game:
                  "x": round(ms.x, 1), "y": round(ms.y, 1),
                  "dest_x": round(ms.dest_x, 1), "dest_y": round(ms.dest_y, 1),
                  "weapon": ms.weapon,
+                 "variant": ms.variant,
+                 "area_heal_total": round(ms.area_heal_total, 1),
                  "hp": round(ms.hp, 1), "max_hp": ms.max_hp,
                  "emp_ticks": ms.emp_ticks,
                  "is_bomb": ms.is_bomb,

@@ -175,6 +175,8 @@ interface MissileSnap {
   dest_x: number;
   dest_y: number;
   weapon: string;
+  variant?: ModuleVariant;
+  area_heal_total?: number;
   hp: number;
   max_hp: number;
   emp_ticks?: number;
@@ -2323,6 +2325,11 @@ export class GameScreen {
       }
       return ((w.dps || 0) + (w.addDpsPerTarget || 0) * extras) * mult;
     }
+    if (rs.weapon === 'rocket_launcher') {
+      const extra = VARIANT_EFFECTS[`rocket_launcher:${rs.weaponVariant}`]
+        ?.extraProjectileStrengths || [];
+      return (w.dps || 0) * (1 + extra.reduce((sum, value) => sum + value, 0)) * mult;
+    }
     if (rs.weapon === 'chain_ray') {
       if (rs.chainMode === 'support') return 0;
       const links = rs.chainLinks || 0;
@@ -2345,7 +2352,8 @@ export class GameScreen {
     if (shown?.kind === 'missile') {
       const ms = shown.ms;
       const w = WEAPONS[ms.weapon as WeaponKey];
-      title.textContent = `导弹 · ${w?.label || ms.weapon}`;
+      const variant = (ms.variant || 'none') as ModuleVariant;
+      title.textContent = `导弹 · ${moduleDisplayName(w?.label || ms.weapon, variant)}`;
       panel.appendChild(title);
       this.addDetailRow(panel, '生命', `${Math.ceil(ms.hp)}/${ms.max_hp}`);
       if (w.missileSpeed) this.addDetailRow(panel, '速度', `${w.missileSpeed} AU/s`);
@@ -2356,6 +2364,10 @@ export class GameScreen {
       if (w.suppressionDamage) {
         const rng = w.suppressionBlast ? `（范围 ${w.suppressionBlast} AU）` : '';
         this.addDetailRow(panel, '压伤', `${w.suppressionDamage.toLocaleString()}${rng}`);
+      }
+      if ((ms.area_heal_total || 0) > 0) {
+        const healRange = w.blast ? `（范围 ${w.blast} AU）` : '';
+        this.addDetailRow(panel, '爆炸治疗', `${(ms.area_heal_total || 0).toLocaleString()}${healRange}`);
       }
       panel.hidden = false;
       return;
@@ -2424,6 +2436,15 @@ export class GameScreen {
         this.addDetailRow(panel, '激光效果', effect);
         this.addDetailRow(panel, '激活',
           `${this.weaponEffectStatus(ship)} · ${laserActivation.duration}s/${laserActivation.cooldown}s`);
+      }
+      if (ship.weapon === 'rocket_launcher') {
+        const rocketEffect = VARIANT_EFFECTS[`rocket_launcher:${ship.weaponVariant}`];
+        if (rocketEffect?.extraProjectileStrengths?.length) {
+          const strengths = rocketEffect.extraProjectileStrengths.map((v) => `${Math.round(v * 100)}%`).join('、');
+          this.addDetailRow(panel, '火箭变种', `额外 ${rocketEffect.extraProjectileStrengths.length} 发（${strengths}）`);
+        } else if (rocketEffect?.explosionHealTotal) {
+          this.addDetailRow(panel, '火箭变种', `爆炸治疗 ${rocketEffect.explosionHealTotal}（范围 ${w.blast} AU）`);
+        }
       }
       if (ship.weapon === 'chain_ray') {
         const support = ship.chainMode === 'support';

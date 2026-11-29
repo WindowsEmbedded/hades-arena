@@ -211,6 +211,8 @@ export interface VariantEffect {
   statAdd?: Record<string, number>;
   auras?: string[];
   activation?: VariantActivation;
+  extraProjectileStrengths?: number[];
+  explosionHealTotal?: number;
 }
 
 // 基础效果与变种附加效果叠加。键格式为“基础模组 key:变种”。
@@ -220,6 +222,12 @@ export const VARIANT_EFFECTS: Record<string, VariantEffect> = {
   },
   'laser:dark': {
     activation: { duration: 32, cooldown: 60, damageMultiplier: 3 },
+  },
+  'rocket_launcher:light': {
+    explosionHealTotal: 2000,
+  },
+  'rocket_launcher:dark': {
+    extraProjectileStrengths: [1, 1],
   },
 };
 export function moduleDisplayName(label: string, variant: ModuleVariant): string {
