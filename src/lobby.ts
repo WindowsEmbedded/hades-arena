@@ -344,7 +344,7 @@ export class Lobby {
         icon.appendChild(glyph);
       }
       const name = this.doc.createElement('span');
-      name.className = 'tileName' + (selected ? ' show' : '');
+      name.className = 'tileName';
       name.textContent = option.label;
 
       tile.appendChild(icon);
