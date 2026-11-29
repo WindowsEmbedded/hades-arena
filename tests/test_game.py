@@ -525,7 +525,7 @@ class ShieldTest(unittest.TestCase):
         for _ in range(20):  # 1s of impulse phase
             g.update()
         self.assertLess(b.hp, 10000.0)  # aura damaged the enemy
-        self.assertAlmostEqual(a.speed, 21.0 * 3.0, delta=1.0)  # 300% speed boost
+        self.assertAlmostEqual(a.speed, 20.0 * 3.0, delta=1.0)  # 300% speed boost
         for _ in range(180):  # reach 10s total
             g.update()
         self.assertEqual(a.shield_phase, "active")
@@ -988,13 +988,14 @@ class MissileTest(unittest.TestCase):
 
 
 class MovementSpeedTest(unittest.TestCase):
-    def test_crossing_the_map_takes_about_90s(self):
+    def test_crossing_the_map_uses_20_au_per_second(self):
         centers = [game.hex_center(q, r) for q, r, _k in game.sector_centers()]
         mx = max(
             math.hypot(a[0] - b[0], a[1] - b[1])
             for a in centers for b in centers
         )
-        self.assertAlmostEqual(mx / game.MAX_SPEED, 90.0, delta=5.0)
+        self.assertEqual(game.MAX_SPEED, 20.0)
+        self.assertAlmostEqual(mx / game.MAX_SPEED, 94.5, delta=5.0)
 
 
 class CenterSectorDamageTest(unittest.TestCase):
@@ -2571,11 +2572,11 @@ class DroneModuleTest(unittest.TestCase):
         g.ships["2"].emp_ticks = 9999  # can't retaliate
         g.activate_drone("1", "chain_ray_turret", 640.0, 0.0)
         hp0 = g.ships["2"].hp
-        for _ in range(round(6.0 / game.TICK_DT) + 10):
+        for _ in range(round(40.0 / game.TICK_DT) + 10):
             g.update()
         dmg = hp0 - g.ships["2"].hp
-        self.assertGreater(dmg, 2500.0)  # 800 DPS after the ~2s flight
-        self.assertLess(dmg, 800.0 * 6.5)
+        self.assertGreater(dmg, 2500.0)  # 800 DPS after the ~32s flight
+        self.assertLess(dmg, 800.0 * 40.5)
 
     def test_laser_turret_setup_then_ramps(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
@@ -2600,6 +2601,8 @@ class DroneModuleTest(unittest.TestCase):
         self.assertEqual(len(drones), 6)
         self.assertTrue(all(d.hp == 500.0 for d in drones))
         self.assertTrue(all(len(d.waypoints) == 1 for d in drones))
+        self.assertTrue(all(d.max_speed == 20.0 for d in drones))
+        self.assertEqual({tuple(d.waypoints[0]) for d in drones}, {(300.0, 0.0)})
 
     def test_delta_drones_teleport_after_prep(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
@@ -2646,7 +2649,7 @@ class DroneModuleTest(unittest.TestCase):
         g.ships["2"].team = 1  # ally near the drone
         g.ships["2"].hp = 2000.0
         g.activate_drone("1", "repair", 680.0, 0.0)
-        for _ in range(round(6.0 / game.TICK_DT) + 20):  # enemy battery kills it early
+        for _ in range(round(38.0 / game.TICK_DT) + 20):  # enemy battery kills it early
             g.update()
             if "d1" not in g.ships:
                 break
@@ -2868,7 +2871,8 @@ class LeapModuleTest(unittest.TestCase):
                             drone_modules=list(drones[i]) if drones else [])
             for i in range(len(weapons))
         ]
-        return game.Game(players, spawn_positions=positions, rng=random.Random(3))
+        return game.Game(players, spawn_positions=positions, rng=random.Random(3),
+                         enable_center_damage=False)
 
     def test_leap_requires_engaged_friendly_unit(self):
         g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
@@ -2880,7 +2884,7 @@ class LeapModuleTest(unittest.TestCase):
                                 [["leap"], []], drones=[["rocket"], []])
         g.activate_drone("1", "rocket", 500.0, 0.0)
         # let the rocket drone start firing at the enemy
-        for _ in range(round(13.0 / game.TICK_DT) + 5):
+        for _ in range(round(32.0 / game.TICK_DT) + 5):
             g.update()
         self.assertTrue(g.activate_module("1", "leap"))
         a = g.ships["1"]
@@ -2902,7 +2906,7 @@ class LeapModuleTest(unittest.TestCase):
         g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (900.0, 0.0)],
                                 [["leap"], []], drones=[["rocket"], []])
         g.activate_drone("1", "rocket", 500.0, 0.0)
-        for _ in range(round(13.0 / game.TICK_DT) + 5):
+        for _ in range(round(32.0 / game.TICK_DT) + 5):
             g.update()
         d = g.ships["d1"]
         belts = [b for b in g.belts if not b.get("hidden")]
@@ -2915,7 +2919,7 @@ class LeapModuleTest(unittest.TestCase):
         g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
                                 [["leap"], []], drones=[["rocket"], []])
         g.activate_drone("1", "rocket", 500.0, 0.0)
-        for _ in range(round(13.0 / game.TICK_DT) + 5):
+        for _ in range(round(32.0 / game.TICK_DT) + 5):
             g.update()
         self.assertTrue(g.activate_module("1", "leap"))
         g.cancel_leap("1")
@@ -2927,7 +2931,7 @@ class LeapModuleTest(unittest.TestCase):
         g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
                                 [["leap", "bond"], []], drones=[["rocket"], []])
         g.activate_drone("1", "rocket", 500.0, 0.0)
-        for _ in range(round(13.0 / game.TICK_DT) + 5):
+        for _ in range(round(32.0 / game.TICK_DT) + 5):
             g.update()
         g.ships["1"].bond_phase = "active"
         g.ships["1"].bond_target_id = "2"

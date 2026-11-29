@@ -1,7 +1,7 @@
 // Values from userxinos.github.io/HadesSpace wiki data (Blue Star / BS numbers).
 export const SHIP = {
   hp: 10000,          // battleship lv7
-  speed: 21,          // AU/s: crossing the map in ~90s
+  speed: 20,          // AU/s
   accelPerTick: 40,   // SpeedIncrPerTick
   accel: 800,         // AU/s^2 (40 per 0.05s tick)
   radius: 50,         // AU
@@ -379,31 +379,31 @@ export const DRONE_MODULES: Record<string, {
   cerb?: boolean;
   setup?: number;
 }> = {
-  repair: { label: '维修无人机', recharge: 60, range: 1000, hp: 1000, speed: 200, lifetime: 40 },
-  decoy: { label: '诱饵无人机', recharge: 60, range: 1000, hp: 4000, speed: 200, lifetime: 40, taunt: true },
+  repair: { label: '维修无人机', recharge: 60, range: 1000, hp: 1000, speed: 20, lifetime: 40 },
+  decoy: { label: '诱饵无人机', recharge: 60, range: 1000, hp: 4000, speed: 20, lifetime: 40, taunt: true },
   rocket: {
-    label: '火箭无人机', recharge: 60, range: 600, hp: 300, speed: 150, lifetime: 48,
+    label: '火箭无人机', recharge: 60, range: 600, hp: 300, speed: 20, lifetime: 48,
     weapon: 'drone_rocket', dps: 425, weaponRange: 600, weaponInterval: 12, minRange: 140,
     missile: { speed: 100, hp: 500, damage: 5100, blast: 100 },
   },
   chain_ray_turret: {
-    label: '链式射线无人机', recharge: 60, range: 1000, hp: 3000, speed: 350, lifetime: 180,
+    label: '链式射线无人机', recharge: 60, range: 1000, hp: 3000, speed: 20, lifetime: 180,
     weapon: 'drone_chain_ray', dps: 800, weaponRange: 160, weaponInterval: 0.2,
   },
   laser_turret: {
-    label: '激光炮塔', recharge: 60, range: 1000, hp: 3800, speed: 0, lifetime: 30,
+    label: '激光炮塔', recharge: 60, range: 1000, hp: 3800, speed: 20, lifetime: 30,
     weapon: 'drone_laser', dps: 2400, weaponRange: 120, weaponInterval: 0.2, setup: 5,
   },
   drone_squad: {
-    label: '无人机小队', recharge: 60, range: 550, hp: 500, speed: 350, lifetime: 180,
+    label: '无人机小队', recharge: 60, range: 550, hp: 500, speed: 20, lifetime: 180,
     weapon: 'drone_battery_squad', dps: 206, weaponRange: 120, weaponInterval: 0.5, count: 6,
   },
   delta_drones: {
-    label: '德尔塔无人机', recharge: 60, range: 1000, hp: 2000, speed: 350, lifetime: 180,
+    label: '德尔塔无人机', recharge: 60, range: 1000, hp: 2000, speed: 20, lifetime: 180,
     weapon: 'drone_battery_delta', dps: 400, weaponRange: 120, weaponInterval: 0.5, count: 2,
   },
   cerb_drone: {
-    label: '冥犬无人机', recharge: 60, range: 550, hp: 20000, speed: 110, lifetime: 120,
+    label: '冥犬无人机', recharge: 60, range: 550, hp: 20000, speed: 20, lifetime: 120,
     weapon: 'drone_battery_cerb', dps: 1500, weaponRange: 120, weaponInterval: 0.5, cerb: true,
   },
 };

@@ -14,7 +14,7 @@ TICK_RATE = 20
 TICK_DT = 1.0 / TICK_RATE
 
 # --- Blue Star combat values ---
-MAX_SPEED = 21.0           # AU/s: crossing the map (~1870 AU between farthest sectors) in ~90s
+MAX_SPEED = 20.0           # AU/s for battleships and mobile drones
 ACCEL_PER_TICK = 40.0      # SpeedIncrPerTick
 ACCEL = ACCEL_PER_TICK / TICK_DT   # AU/s^2
 SHIP_HP = 10000.0          # battleship lv7 HP
@@ -333,7 +333,7 @@ DRONE_MODULES: Dict[str, Dict[str, Any]] = {
     "repair": {
         "label": "维修无人机",
         "recharge": 60.0, "range": 1000.0,
-        "drone": {"hp": 1000.0, "speed": 200.0, "lifetime": 40.0,
+        "drone": {"hp": 1000.0, "speed": 20.0, "lifetime": 40.0,
                   "heal_base": 1750.0, "heal_combat": 7000.0,
                   "heal_range": 100.0, "heal_max_ships": 3},
         "sprite": "repair",
@@ -341,25 +341,25 @@ DRONE_MODULES: Dict[str, Dict[str, Any]] = {
     "decoy": {
         "label": "诱饵无人机",
         "recharge": 60.0, "range": 1000.0,
-        "drone": {"hp": 4000.0, "speed": 200.0, "lifetime": 40.0},
+        "drone": {"hp": 4000.0, "speed": 20.0, "lifetime": 40.0},
         "taunt": True, "sprite": "decoy",
     },
     "rocket": {
         "label": "火箭无人机",
         "recharge": 60.0, "range": 600.0,
-        "drone": {"hp": 300.0, "speed": 150.0, "lifetime": 48.0},
+        "drone": {"hp": 300.0, "speed": 20.0, "lifetime": 48.0},
         "weapon": "drone_rocket", "sprite": "rocket",
     },
     "chain_ray_turret": {
         "label": "链式射线无人机",
         "recharge": 60.0, "range": 1000.0,
-        "drone": {"hp": 3000.0, "speed": 350.0, "lifetime": 180.0},
+        "drone": {"hp": 3000.0, "speed": 20.0, "lifetime": 180.0},
         "weapon": "drone_chain_ray", "sprite": "alpha",
     },
     "laser_turret": {
         "label": "激光炮塔",
         "recharge": 60.0, "range": 1000.0,
-        "drone": {"hp": 3800.0, "speed": 0.0, "lifetime": 30.0, "setup": 5.0},
+        "drone": {"hp": 3800.0, "speed": 20.0, "lifetime": 30.0, "setup": 5.0},
         "weapon": "drone_laser", "sprite": "turret",
     },
     "drone_squad": {
@@ -368,7 +368,7 @@ DRONE_MODULES: Dict[str, Dict[str, Any]] = {
         "count": 6,
         "offsets": [(150.0, 150.0), (-150.0, 150.0), (-200.0, 0.0),
                     (200.0, 0.0), (150.0, -150.0), (-150.0, -150.0)],
-        "drone": {"hp": 500.0, "speed": 350.0, "lifetime": 180.0},
+        "drone": {"hp": 500.0, "speed": 20.0, "lifetime": 180.0},
         "weapon": "drone_battery_squad", "sprite": "alpha",
     },
     "delta_drones": {
@@ -376,13 +376,13 @@ DRONE_MODULES: Dict[str, Dict[str, Any]] = {
         "recharge": 60.0, "range": 1000.0,
         "count": 2, "prep": 5.0,
         "offsets": [(-200.0, 0.0), (200.0, 0.0)],
-        "drone": {"hp": 2000.0, "speed": 350.0, "lifetime": 180.0},
+        "drone": {"hp": 2000.0, "speed": 20.0, "lifetime": 180.0},
         "weapon": "drone_battery_delta", "sprite": "alpha",
     },
     "cerb_drone": {
         "label": "冥犬无人机",
         "recharge": 60.0, "range": 550.0,
-        "drone": {"hp": 20000.0, "speed": 110.0, "lifetime": 120.0},
+        "drone": {"hp": 20000.0, "speed": 20.0, "lifetime": 120.0},
         "weapon": "drone_battery_cerb", "cerb": True, "sprite": "cerb",
     },
 }
@@ -2072,8 +2072,8 @@ class Game:
                 d.drone_delta_ticks = round(cfg.get("prep", 5.0) / TICK_DT)
                 d.drone_delta_target = (tx, ty)
         elif module == "drone_squad":
-            for ox, oy in cfg.get("offsets", []):
-                make(owner.x, owner.y, (tx + ox, ty + oy))
+            for _ in cfg.get("offsets", []):
+                make(owner.x, owner.y, (tx, ty))
         else:
             make(owner.x, owner.y, (tx, ty))
 
