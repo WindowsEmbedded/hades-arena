@@ -106,6 +106,9 @@ interface ShipSnap {
   shield_timer: number;
   shield_hp: number;
   shield_regen_ticks: number;
+  shield_bypass_pct?: number;
+  shield_bypass_ticks?: number;
+  omega_dark_aura_ticks?: number;
   chain_mode: string;
   chain_links: number;
   chain_linked_to: string | null;
@@ -271,6 +274,9 @@ interface RenderShip {
   shieldTimer: number;
   shieldHp: number;
   shieldRegenTicks: number;
+  shieldBypassPct: number;
+  shieldBypassTicks: number;
+  omegaDarkAuraTicks: number;
   chainMode: string;
   chainLinks: number;
   chainLinkedTo: string | null;
@@ -1301,6 +1307,9 @@ export class GameScreen {
           shieldTimer: s.shield_timer || 0,
           shieldHp: s.shield_hp || 0,
           shieldRegenTicks: s.shield_regen_ticks || 0,
+          shieldBypassPct: s.shield_bypass_pct || 0,
+          shieldBypassTicks: s.shield_bypass_ticks || 0,
+          omegaDarkAuraTicks: s.omega_dark_aura_ticks || 0,
           chainMode: s.chain_mode || 'attack',
           chainLinks: s.chain_links || 0,
           chainLinkedTo: s.chain_linked_to || null,
@@ -1376,6 +1385,9 @@ export class GameScreen {
       rs.shieldTimer = s.shield_timer || 0;
       rs.shieldHp = s.shield_hp || 0;
       rs.shieldRegenTicks = s.shield_regen_ticks || 0;
+      rs.shieldBypassPct = s.shield_bypass_pct || 0;
+      rs.shieldBypassTicks = s.shield_bypass_ticks || 0;
+      rs.omegaDarkAuraTicks = s.omega_dark_aura_ticks || 0;
       rs.chainMode = s.chain_mode || 'attack';
       rs.chainLinks = s.chain_links || 0;
       rs.chainLinkedTo = s.chain_linked_to || null;
@@ -1718,6 +1730,17 @@ export class GameScreen {
       } else {
         shieldStatus = '静止失效';
       }
+    }
+    const variants: string[] = [];
+    if (ship.shieldType === 'omega' && ship.shieldVariant === 'dark'
+        && ship.omegaDarkAuraTicks > 0) {
+      variants.push(`压制 ${ship.omegaDarkAuraTicks.toFixed(1)}s`);
+    }
+    if (ship.shieldBypassPct > 0 && ship.shieldBypassTicks > 0) {
+      variants.push(`穿透 ${ship.shieldBypassPct.toFixed(0)}% ${ship.shieldBypassTicks.toFixed(1)}s`);
+    }
+    if (variants.length > 0) {
+      shieldStatus = shieldStatus ? `${shieldStatus} · ${variants.join(' · ')}` : variants.join(' · ');
     }
     return { ratio: shieldRatio, text: shieldStatus, dim };
   }
@@ -2426,6 +2449,17 @@ export class GameScreen {
         const shieldLabel = SHIELDS[ship.shieldType]?.label || ship.shieldType;
         this.addDetailRow(panel, '护盾',
                          `${moduleDisplayName(shieldLabel, ship.shieldVariant)} · ${txt}`);
+        const shieldEffect = VARIANT_EFFECTS[`${ship.shieldType}:${ship.shieldVariant}`];
+        if (shieldEffect?.equipHpBoostPct) {
+          this.addDetailRow(panel, '护盾变种', `最大生命 +${shieldEffect.equipHpBoostPct}%（永久）`);
+        } else if (shieldEffect?.enemyShieldAbsorptionPct !== undefined) {
+          this.addDetailRow(panel, '护盾变种',
+            `敌方护盾吸收 ${shieldEffect.enemyShieldAbsorptionPct}% · ${shieldEffect.auraDuration || 0}s`);
+        }
+        if (ship.shieldBypassPct > 0 && ship.shieldBypassTicks > 0) {
+          this.addDetailRow(panel, '护盾穿透',
+            `${ship.shieldBypassPct.toFixed(0)}% · ${ship.shieldBypassTicks.toFixed(1)}s`);
+        }
       }
       this.addDetailRow(panel, '武器', moduleDisplayName(w.label, ship.weaponVariant));
       const laserActivation = this.laserActivation(ship);

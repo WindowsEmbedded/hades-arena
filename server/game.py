@@ -82,6 +82,13 @@ VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
     ("weapon", "rocket_launcher", "light"): {
         "explosion_heal_total": 2000.0,
     },
+    ("shield", "omega", "dark"): {
+        "enemy_shield_absorption_pct": 25.0,
+        "aura_duration": 4.5,
+    },
+    ("shield", "omega", "light"): {
+        "equip_hp_boost_pct": 150.0,
+    },
 }
 
 
@@ -588,6 +595,7 @@ class Ship:
     shield_cd_ticks: int = 0    # cooldown remaining, counted from activation
     shield_hp: float = 0.0      # impulse/regen shield strength remaining
     shield_regen_ticks: int = 0  # regen shield: ticks until regeneration starts
+    omega_dark_aura_ticks: int = 0  # dark Omega shield-effectiveness debuff
     speed_mult: float = 1.0     # impulse speed boost while in the impulse phase
     death_order: Optional[int] = None
     cerberus_type: Optional[str] = None  # cerberus ship kind (players: None)
@@ -721,6 +729,12 @@ class Game:
                 "weapon", ship.weapon, getattr(p, "weapon_variant", "none"))
             ship.shield_variant = normalize_variant(
                 "shield", ship.shield, getattr(p, "shield_variant", "none"))
+            shield_effect = VARIANT_EFFECTS.get(
+                ("shield", ship.shield, ship.shield_variant), {})
+            hp_boost_pct = float(shield_effect.get("equip_hp_boost_pct", 0.0))
+            if hp_boost_pct > 0:
+                ship.max_hp = round(ship.max_hp * (1.0 + hp_boost_pct / 100.0), 1)
+                ship.hp = ship.max_hp
             raw_combat = list(getattr(p, "combat_modules", []))
             raw_combat_variants = list(getattr(p, "combat_module_variants", []))
             pairs = [(m, raw_combat_variants[i] if i < len(raw_combat_variants) else "none")
@@ -1615,12 +1629,45 @@ class Game:
         ship.parked_at = None
         ship.parked_slot = None
 
+    def _shield_variant_effect(self, ship: Ship) -> Dict[str, Any]:
+        return VARIANT_EFFECTS.get(("shield", ship.shield, ship.shield_variant), {})
+
+    def _dark_omega_effect_on(self, target: Ship) -> Tuple[float, float]:
+        """Return (damage bypass ratio, remaining seconds) for a target.
+
+        Dark Omega auras follow their caster's current sector. Multiple
+        casters do not stack; choose the strongest bypass and, on a tie, the
+        longest remaining duration.
+        """
+        target_sector = self._sector_of(target.x, target.y)
+        best_bypass = 0.0
+        best_ticks = 0
+        for source in self.ships.values():
+            if (not source.alive or source.team == target.team
+                    or source.shield != "omega" or source.shield_variant != "dark"
+                    or source.omega_dark_aura_ticks <= 0):
+                continue
+            if self._sector_of(source.x, source.y) != target_sector:
+                continue
+            effect = self._shield_variant_effect(source)
+            absorption = float(effect.get("enemy_shield_absorption_pct", 100.0))
+            bypass = max(0.0, min(1.0, 1.0 - absorption / 100.0))
+            if (bypass > best_bypass + 1e-9
+                    or (abs(bypass - best_bypass) <= 1e-9
+                        and source.omega_dark_aura_ticks > best_ticks)):
+                best_bypass = bypass
+                best_ticks = source.omega_dark_aura_ticks
+        return best_bypass, round(best_ticks * TICK_DT, 1)
+
     def _apply_damage(self, target: Ship, dmg: float) -> float:
         """Apply direct damage and return the HP actually removed.
 
         The return value excludes shield absorption, invincibility, ally
         absorption and overkill. Light Laser uses it as its healing base.
         """
+        bypass, _ticks = (0.0, 0.0) if target.shield == "blast" else self._dark_omega_effect_on(target)
+        bypass_damage = dmg * bypass
+        dmg -= bypass_damage
         if target.shield == "motion":
             # motion shield: absorbs a fixed % of damage only while moving
             if target.speed > 0.5:
@@ -1628,7 +1675,7 @@ class Game:
         elif (target.shield_phase in ("impulse", "active") and target.shield in SHIELDS
               and target.shield not in ("blast", "ally")):  # blast/ally never absorb their own direct damage
             if target.shield == "alpha":
-                return 0.0  # code-level invincibility while active
+                dmg = 0.0  # fully blocks only the non-bypassed portion
             if target.shield == "regen":
                 # passive shield: absorb up to its strength; shield damage resets regen delay
                 absorbed = min(target.shield_hp, dmg)
@@ -1636,9 +1683,8 @@ class Game:
                     target.shield_hp -= absorbed
                     target.shield_regen_ticks = round(SHIELDS["regen"]["regen_delay"] / TICK_DT)
                 dmg -= absorbed
-                if dmg <= 0:
-                    return 0.0
-            else:
+                dmg = max(0.0, dmg)
+            elif target.shield != "alpha":
                 # impulse shield: absorb up to its strength
                 absorbed = min(target.shield_hp, dmg)
                 target.shield_hp -= absorbed
@@ -1647,9 +1693,9 @@ class Game:
                     target.shield_ticks = 0
                     target.speed_mult = 1.0
                 dmg -= absorbed
-                if dmg <= 0:
-                    return 0.0
+                dmg = max(0.0, dmg)
         dmg = self._ally_absorb(target.team, target.x, target.y, dmg, exclude_id=target.id)
+        dmg += bypass_damage
         hp_before = target.hp
         target.hp -= dmg
         return max(0.0, hp_before - max(0.0, target.hp))
@@ -1687,7 +1733,8 @@ class Game:
         for s in shields:
             if amount <= 0:
                 break
-            absorbed = min(s.shield_hp, amount)
+            bypass, _ticks = self._dark_omega_effect_on(s)
+            absorbed = min(s.shield_hp, amount * (1.0 - bypass))
             s.shield_hp -= absorbed
             amount -= absorbed
             if s.shield_hp <= 0:
@@ -2160,7 +2207,11 @@ class Game:
 
     def _update_shields(self, dt: float) -> None:
         for ship in self.ships.values():
-            if not ship.alive or ship.shield not in SHIELDS:
+            if not ship.alive:
+                continue
+            if ship.omega_dark_aura_ticks > 0:
+                ship.omega_dark_aura_ticks -= 1
+            if ship.shield not in SHIELDS:
                 continue
             if ship.shield == "regen":
                 # passive shield: always active; regenerates after a delay without shield damage
@@ -2512,6 +2563,9 @@ class Game:
         ship.shield_ticks = round(cfg["duration"] / TICK_DT)
         ship.shield_cd_ticks = round(cfg["recharge"] / TICK_DT)
         ship.shield_hp = cfg.get("strength", 0.0)
+        aura_duration = float(self._shield_variant_effect(ship).get("aura_duration", 0.0))
+        if aura_duration > 0:
+            ship.omega_dark_aura_ticks = round(aura_duration / TICK_DT)
         if ship.shield == "impulse":
             ship.shield_impulse_ticks = round(cfg["impulse_seconds"] / TICK_DT)
             ship.speed_mult = cfg.get("speed_boost", 1.0)
@@ -2646,6 +2700,7 @@ class Game:
     def snapshot(self) -> Dict[str, Any]:
         ships = []
         for s in self.ships.values():
+            shield_bypass, shield_bypass_ticks = self._dark_omega_effect_on(s)
             ships.append({
                 "id": s.id,
                 "player_id": s.player_id,
@@ -2676,6 +2731,9 @@ class Game:
                 ),
                 "shield_hp": round(s.shield_hp, 1),
                 "shield_regen_ticks": round(s.shield_regen_ticks * TICK_DT, 1),
+                "shield_bypass_pct": round(shield_bypass * 100.0, 1),
+                "shield_bypass_ticks": shield_bypass_ticks,
+                "omega_dark_aura_ticks": round(s.omega_dark_aura_ticks * TICK_DT, 1),
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
                 "combat_modules": s.combat_modules,

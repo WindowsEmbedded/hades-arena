@@ -748,6 +748,126 @@ class OmegaShieldTest(unittest.TestCase):
         self.assertTrue(g.activate_shield("1"))
 
 
+class OmegaVariantTest(unittest.TestCase):
+    def make_omega_game(self, first_variant, second_shield="omega", teams=(1, 2)):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="omega",
+                            shield_variant=first_variant, combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield=second_shield,
+                            shield_variant="none", combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0)],
+                      enable_center_damage=False)
+        g.ships["1"].team, g.ships["2"].team = teams
+        return g
+
+    def test_light_omega_permanently_boosts_max_hp(self):
+        g = self.make_omega_game("light")
+        ship = g.ships["1"]
+        self.assertEqual(ship.max_hp, 25000.0)
+        self.assertEqual(ship.hp, 25000.0)
+        self.assertTrue(g.activate_shield("1"))
+        self.assertEqual(ship.hp, 25000.0)
+        snap = next(s for s in g.snapshot()["ships"] if s["id"] == "1")
+        self.assertEqual(snap["max_hp"], 25000.0)
+        self.assertEqual(snap["shield_variant"], "light")
+
+    def test_dark_omega_starts_short_aura_and_reduces_enemy_absorption(self):
+        g = self.make_omega_game("dark")
+        source, target = g.ships["1"], g.ships["2"]
+        self.assertTrue(g.activate_shield("1"))
+        self.assertTrue(g.activate_shield("2"))
+        self.assertEqual(source.omega_dark_aura_ticks, round(4.5 / game.TICK_DT))
+        self.assertEqual(source.shield_ticks, round(45.0 / game.TICK_DT))
+        self.assertEqual(g._dark_omega_effect_on(target)[0], 0.75)
+        g._apply_damage(target, 1000.0)
+        self.assertAlmostEqual(target.hp, 9250.0, places=3)
+        self.assertAlmostEqual(target.shield_hp, 10750.0, places=3)
+        snap = {s["id"]: s for s in g.snapshot()["ships"]}
+        self.assertEqual(snap["1"]["omega_dark_aura_ticks"], 4.5)
+        self.assertEqual(snap["2"]["shield_bypass_pct"], 75.0)
+        self.assertEqual(snap["2"]["shield_bypass_ticks"], 4.5)
+
+    def test_dark_omega_partially_bypasses_alpha_shield(self):
+        g = self.make_omega_game("dark", second_shield="alpha")
+        target = g.ships["2"]
+        self.assertTrue(g.activate_shield("1"))
+        self.assertTrue(g.activate_shield("2"))
+        g._apply_damage(target, 1000.0)
+        self.assertAlmostEqual(target.hp, 9250.0, places=3)
+
+    def test_dark_omega_reduces_motion_shield_efficiency(self):
+        g = self.make_omega_game("dark", second_shield="motion")
+        target = g.ships["2"]
+        target.speed = 1.0
+        target.shield_phase = "active"
+        self.assertTrue(g.activate_shield("1"))
+        g._apply_damage(target, 1000.0)
+        self.assertAlmostEqual(target.hp, 9212.5, places=3)
+
+    def test_dark_omega_reduces_blast_and_ally_absorption(self):
+        blast = self.make_omega_game("dark", second_shield="blast")
+        target = blast.ships["2"]
+        self.assertTrue(blast.activate_shield("2"))
+        self.assertTrue(blast.activate_shield("1"))
+        remaining = blast._reduce_aoe(100.0, 0.0, blast.ships["1"].team, 1000.0)
+        self.assertAlmostEqual(remaining, 750.0, places=3)
+        self.assertAlmostEqual(target.shield_hp, 19750.0, places=3)
+
+        players = [
+            SimpleNamespace(id=1, name="Dark", weapon="battery", shield="omega",
+                            shield_variant="dark", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="Target", weapon="battery", shield="none",
+                            shield_variant="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=3, name="Ally", weapon="battery", shield="ally",
+                            shield_variant="none", combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (100.0, 0.0), (150.0, 0.0)],
+                      enable_center_damage=False)
+        g.ships["1"].team = 1
+        g.ships["2"].team = 2
+        g.ships["3"].team = 2
+        self.assertTrue(g.activate_shield("1"))
+        self.assertTrue(g.activate_shield("3"))
+        g._apply_damage(g.ships["2"], 1000.0)
+        self.assertAlmostEqual(g.ships["2"].hp, 9250.0, places=3)
+        self.assertAlmostEqual(g.ships["3"].shield_hp, 19750.0, places=3)
+
+    def test_dark_omega_ignores_friendly_and_other_sector_ships(self):
+        g = self.make_omega_game("dark", teams=(1, 1))
+        target = g.ships["2"]
+        self.assertTrue(g.activate_shield("1"))
+        self.assertTrue(g.activate_shield("2"))
+        self.assertEqual(g._dark_omega_effect_on(target)[0], 0.0)
+        g._apply_damage(target, 1000.0)
+        self.assertEqual(target.hp, 10000.0)
+
+        hx, hy = game.hex_center(1, 0)
+        g.ships["1"].x, g.ships["1"].y = hx, hy
+        self.assertEqual(g._dark_omega_effect_on(target)[0], 0.0)
+
+    def test_dark_omega_does_not_stack_and_survives_shield_break(self):
+        players = [
+            SimpleNamespace(id=1, name="D1", weapon="battery", shield="omega",
+                            shield_variant="dark", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="Target", weapon="battery", shield="omega",
+                            shield_variant="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=3, name="D2", weapon="battery", shield="omega",
+                            shield_variant="dark", combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(-140.0, 0.0), (0.0, 0.0), (140.0, 0.0)],
+                      enable_center_damage=False)
+        self.assertTrue(g.activate_shield("1"))
+        self.assertTrue(g.activate_shield("3"))
+        self.assertEqual(g._dark_omega_effect_on(g.ships["2"])[0], 0.75)
+        g.ships["1"].shield_hp = 0.0
+        g.ships["1"].shield_phase = "cooling"
+        self.assertEqual(g._dark_omega_effect_on(g.ships["2"])[0], 0.75)
+        for _ in range(round(4.5 / game.TICK_DT)):
+            g.update()
+        self.assertEqual(g._dark_omega_effect_on(g.ships["2"])[0], 0.0)
+
+
 class MotionShieldTest(unittest.TestCase):
     def make_motion_game(self):
         return make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)],

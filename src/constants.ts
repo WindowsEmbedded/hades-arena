@@ -213,6 +213,9 @@ export interface VariantEffect {
   activation?: VariantActivation;
   extraProjectileStrengths?: number[];
   explosionHealTotal?: number;
+  enemyShieldAbsorptionPct?: number;
+  auraDuration?: number;
+  equipHpBoostPct?: number;
 }
 
 // 基础效果与变种附加效果叠加。键格式为“基础模组 key:变种”。
@@ -228,6 +231,13 @@ export const VARIANT_EFFECTS: Record<string, VariantEffect> = {
   },
   'rocket_launcher:dark': {
     extraProjectileStrengths: [1, 1],
+  },
+  'omega:light': {
+    equipHpBoostPct: 150,
+  },
+  'omega:dark': {
+    enemyShieldAbsorptionPct: 25,
+    auraDuration: 4.5,
   },
 };
 export function moduleDisplayName(label: string, variant: ModuleVariant): string {
