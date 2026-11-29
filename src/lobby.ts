@@ -18,7 +18,16 @@ interface LobbyState {
   cerberus_level?: string;
   ai_count?: number;
   ai_difficulty?: string;
-  ai_template?: Partial<LobbyLoadout>;
+  ai_template?: {
+    weapon?: string;
+    weapon_variant?: ModuleVariant;
+    shield?: string;
+    shield_variant?: ModuleVariant;
+    combat_modules?: string[];
+    combat_module_variants?: ModuleVariant[];
+    drone_modules?: string[];
+    drone_module_variants?: ModuleVariant[];
+  };
   host_id: number | null;
   players: Array<{
     id: number; name: string; weapon: string; weapon_variant?: ModuleVariant;
@@ -598,15 +607,15 @@ export class Lobby {
     const aiTemplate = state.ai_template;
     if (aiTemplate) {
       this.aiWeaponKey = aiTemplate.weapon || 'battery';
-      this.aiWeaponVariant = this.normalizeVariant(this.aiWeaponKey, aiTemplate.weaponVariant);
+      this.aiWeaponVariant = this.normalizeVariant(this.aiWeaponKey, aiTemplate.weapon_variant);
       this.aiShieldKey = aiTemplate.shield || 'none';
-      this.aiShieldVariant = this.normalizeVariant(this.aiShieldKey, aiTemplate.shieldVariant);
-      this.aiCombatKeys = [0, 1, 2, 3].map((i) => aiTemplate.combatModules?.[i] || '');
+      this.aiShieldVariant = this.normalizeVariant(this.aiShieldKey, aiTemplate.shield_variant);
+      this.aiCombatKeys = [0, 1, 2, 3].map((i) => aiTemplate.combat_modules?.[i] || '');
       this.aiCombatVariants = this.aiCombatKeys.map((key, i) =>
-        this.normalizeVariant(key, aiTemplate.combatModuleVariants?.[i]));
-      this.aiDroneKeys = [0, 1].map((i) => aiTemplate.droneModules?.[i] || '');
+        this.normalizeVariant(key, aiTemplate.combat_module_variants?.[i]));
+      this.aiDroneKeys = [0, 1].map((i) => aiTemplate.drone_modules?.[i] || '');
       this.aiDroneVariants = this.aiDroneKeys.map((key, i) =>
-        this.normalizeVariant(key, aiTemplate.droneModuleVariants?.[i]));
+        this.normalizeVariant(key, aiTemplate.drone_module_variants?.[i]));
     }
     if (!isHost) this.editingAI = false;
 

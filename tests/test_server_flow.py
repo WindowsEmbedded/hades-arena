@@ -191,6 +191,11 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
             s1, "lobby_state",
             lambda m: m.get("ai_template", {}).get("weapon") == "laser",
         )
+        template = updated["ai_template"]
+        self.assertEqual(template["weapon_variant"], "dark")
+        self.assertEqual(template["shield_variant"], "light")
+        self.assertEqual(template["combat_modules"][0], "emp")
+        self.assertEqual(template["drone_modules"][0], "repair")
         ai_record = next(p for p in updated["players"] if p.get("is_ai"))
         self.assertEqual(ai_record["shield"], "omega")
         self.assertEqual(ai_record["shield_variant"], "light")
