@@ -23,6 +23,11 @@ ARRIVE_EPS = 2.0           # AU
 PARK_OFFSET_AU = 35.0      # ship parks below the asteroid after arrival
 MATCH_SECONDS = 220.0      # Blue Star Lifetime
 
+# Blue Star center-sector environmental damage: one ordinary weapon hit per
+# second to every player ship/drone occupying the center sector.
+CENTER_SECTOR_DAMAGE = 150.0
+CENTER_SECTOR_DAMAGE_INTERVAL = 1.0
+
 # shrinking circle (toxic zone)
 CIRCLE_CENTER = (0.0, 0.0)
 CIRCLE_SHRINK_INTERVAL = 20.0
@@ -659,11 +664,13 @@ class Game:
         spawn_positions: Optional[Sequence[Tuple[float, float]]] = None,
         rng: Optional[random.Random] = None,
         cerberus_level: str = "off",
+        enable_center_damage: bool = True,
     ) -> None:
         self.ships: Dict[str, Ship] = {}
         self.belts: List[Dict[str, Any]] = generate_belts(rng)
         self._rng = rng
         self.cerberus_level = cerberus_level if cerberus_level in CERBERUS_LEVELS else "off"
+        self._enable_center_damage = enable_center_damage
         self._cerberus_id = 0
         self.tick = 0
         self.elapsed = 0.0
@@ -1019,6 +1026,7 @@ class Game:
         self._update_missiles(dt)
         self._update_drones(dt)
         self._update_shields(dt)
+        self._apply_center_sector_damage()
         self._update_combat_modules(dt)
         self._resolve_deaths()
         self._apply_circle()
@@ -1061,6 +1069,26 @@ class Game:
             if best is not None:
                 sup.chain_linked_to = best.id
                 best.chain_links += 1
+
+    def _apply_center_sector_damage(self) -> None:
+        """Damage player ships and player-owned drones once per second.
+
+        The fixed hit flows through the normal direct-damage path, so shields
+        and other ordinary-weapon defenses apply exactly as they do to weapons.
+        Cerberus ships and drones are environmental actors and are unaffected.
+        """
+        if not self._enable_center_damage:
+            return
+        interval_ticks = round(CENTER_SECTOR_DAMAGE_INTERVAL / TICK_DT)
+        if interval_ticks <= 0 or self.tick % interval_ticks != 0:
+            return
+        for ship in self.ships.values():
+            is_player_ship = ship.player_id != 0 and not ship.drone_type
+            is_player_drone = bool(ship.drone_type and ship.drone_owner)
+            if (not ship.alive or not (is_player_ship or is_player_drone)
+                    or self._sector_of(ship.x, ship.y) != (0, 0)):
+                continue
+            self._apply_damage(ship, CENTER_SECTOR_DAMAGE)
 
     def _solitude_active(self, ship: Ship) -> bool:
         """Solitude: exactly one enemy battleship (players only) in the same sector."""

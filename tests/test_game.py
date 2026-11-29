@@ -20,7 +20,8 @@ def make_game(weapons, positions=None, names=None, rng=None, shields=None):
         )
         for i in range(len(weapons))
     ]
-    return game.Game(players, spawn_positions=positions, rng=rng)
+    return game.Game(players, spawn_positions=positions, rng=rng,
+                     enable_center_damage=False)
 
 
 class HexMapTest(unittest.TestCase):
@@ -874,6 +875,67 @@ class MovementSpeedTest(unittest.TestCase):
             for a in centers for b in centers
         )
         self.assertAlmostEqual(mx / game.MAX_SPEED, 90.0, delta=5.0)
+
+
+class CenterSectorDamageTest(unittest.TestCase):
+    def test_ship_takes_fixed_damage_once_per_second(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="none"),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none"),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (1000.0, 0.0)])
+        center, outside = g.ships["1"], g.ships["2"]
+        for _ in range(19):
+            g.update()
+        self.assertEqual(center.hp, game.SHIP_HP)
+        g.update()
+        self.assertAlmostEqual(center.hp, game.SHIP_HP - 150.0, places=3)
+        for _ in range(19):
+            g.update()
+        self.assertAlmostEqual(center.hp, game.SHIP_HP - 150.0, places=3)
+        g.update()
+        self.assertAlmostEqual(center.hp, game.SHIP_HP - 300.0, places=3)
+        self.assertEqual(outside.hp, game.SHIP_HP)
+
+    def test_player_drone_takes_damage_but_cerberus_does_not(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=["repair"]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(500.0, 0.0), (1000.0, 0.0)])
+        self.assertTrue(g.activate_drone("1", "repair", 0.0, 0.0))
+        drone = g.ships["d1"]
+        drone.x, drone.y = 0.0, 0.0
+        drone.waypoints = []
+        cerberus = game.Ship(
+            id="c-test", player_id=0, name="测试冥犬", weapon="sentinel_battery",
+            color=game.CERBERUS_COLOR, x=0.0, y=0.0,
+            hp=1000.0, max_hp=1000.0,
+        )
+        cerberus.cerberus_type = "sentinel"
+        cerberus.cerberus_sector = (1, 0)
+        g.ships[cerberus.id] = cerberus
+        for _ in range(20):
+            g.update()
+        self.assertEqual(drone.hp, drone.max_hp - 150.0)
+        self.assertEqual(cerberus.hp, cerberus.max_hp)
+
+    def test_damage_uses_normal_shield_pipeline(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="regen",
+                            combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (1000.0, 0.0)])
+        ship = g.ships["1"]
+        shield_before = ship.shield_hp
+        for _ in range(20):
+            g.update()
+        self.assertEqual(ship.hp, game.SHIP_HP)
+        self.assertAlmostEqual(ship.shield_hp, shield_before - 150.0, places=3)
 
 
 class CircleTest(unittest.TestCase):
@@ -2324,7 +2386,8 @@ class DroneModuleTest(unittest.TestCase):
                             combat_modules=[], drone_modules=list(drones[i]))
             for i in range(len(weapons))
         ]
-        return game.Game(players, spawn_positions=positions, rng=random.Random(3))
+        return game.Game(players, spawn_positions=positions, rng=random.Random(3),
+                         enable_center_damage=False)
 
     def test_equip_2_slots_spawn_and_cd(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (1000.0, 0.0)],
