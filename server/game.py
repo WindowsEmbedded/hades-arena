@@ -77,7 +77,7 @@ VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
     },
     ("weapon", "rocket_launcher", "dark"): {
         "extra_projectile_strengths": [1.0, 1.0],
-        "lane_offset_au": 60.0,
+        "lane_offset_au": 10.0,
     },
     ("weapon", "rocket_launcher", "light"): {
         "explosion_heal_total": 2000.0,

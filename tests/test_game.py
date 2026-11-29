@@ -2926,8 +2926,8 @@ class RocketVariantTest(unittest.TestCase):
         )
         self.assertEqual(len(missiles), 3)
         self.assertEqual(len({ms.id for ms in missiles}), 3)
-        self.assertEqual([round(ms.y, 1) for ms in missiles], [-60.0, 0.0, 60.0])
-        self.assertEqual([round(ms.dest_y, 1) for ms in missiles], [-60.0, 0.0, 60.0])
+        self.assertEqual([round(ms.y, 1) for ms in missiles], [-10.0, 0.0, 10.0])
+        self.assertEqual([round(ms.dest_y, 1) for ms in missiles], [-10.0, 0.0, 10.0])
         for ms in missiles:
             self.assertEqual(ms.variant, "dark")
             self.assertAlmostEqual(ms.damage, game.WEAPONS["rocket_launcher"]["missile"]["damage"])
