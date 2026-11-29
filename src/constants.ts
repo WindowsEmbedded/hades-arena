@@ -203,7 +203,7 @@ export function moduleDisplayName(label: string, variant: ModuleVariant): string
 }
 export function variantSwatchColor(variant: ModuleVariant, inGame = false): string {
   if (variant === 'light') return '#ffffff';
-  if (variant === 'dark') return inGame ? '#9aa3b2' : '#000000';
+  if (variant === 'dark') return inGame ? '#5f6672' : '#000000';
   return '';
 }
 
