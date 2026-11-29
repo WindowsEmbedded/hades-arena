@@ -2764,6 +2764,102 @@ class DroneModuleTest(unittest.TestCase):
         self.assertAlmostEqual(d.x, 100.0 - 35.0, delta=1.0)  # left side of the belt
 
 
+class DeltaVariantTest(unittest.TestCase):
+    def make_delta_game(self, variant, weapon="battery", extra_modules=None):
+        modules = ["delta_rocket", *(extra_modules or [])]
+        variants = [variant, *(["none"] * len(extra_modules or []))]
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon=weapon, shield="none",
+                            combat_modules=modules,
+                            combat_module_variants=variants,
+                            drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], combat_module_variants=[],
+                            drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (200.0, 0.0)],
+                      enable_center_damage=False)
+        g.ships["2"].emp_ticks = 1000
+        return g
+
+    def launch_delta(self, g, first=(100.0, 0.0)):
+        self.assertTrue(g.activate_module("1", "delta_rocket"))
+        self.assertTrue(g.set_rocket_target("1", *first))
+        return next(ms for ms in g.missiles if ms.weapon == "delta_rocket")
+
+    def advance_to_first_waypoint(self, g, missile):
+        for _ in range(round(110.0 / missile.speed / game.TICK_DT) + 3):
+            g.update()
+            if missile not in g.missiles or missile.delta_leg == 1:
+                break
+
+    def test_base_delta_second_waypoint_and_snapshot(self):
+        g = self.make_delta_game("none")
+        missile = self.launch_delta(g)
+        self.assertEqual((missile.speed, missile.damage, missile.delta_leg), (35.0, 10000.0, 0))
+        snap = next(m for m in g.snapshot()["missiles"] if m["id"] == missile.id)
+        self.assertTrue(snap["can_set_delta_waypoint"])
+        self.assertEqual((snap["speed"], snap["damage"]), (35.0, 10000.0))
+        self.assertTrue(g.set_delta_waypoint("1", missile.id, 200.0, 0.0))
+        self.assertEqual(missile.additional_waypoint, (200.0, 0.0))
+        self.assertFalse(g.set_delta_waypoint("1", missile.id, 300.0, 0.0))
+        self.advance_to_first_waypoint(g, missile)
+        self.assertIn(missile, g.missiles)
+        self.assertEqual(missile.delta_leg, 1)
+        self.assertAlmostEqual(missile.x, 100.0, places=3)
+        self.assertEqual((missile.dest_x, missile.dest_y), (200.0, 0.0))
+        self.assertEqual((missile.speed, missile.damage), (35.0, 10000.0))
+        for _ in range(round(110.0 / missile.speed / game.TICK_DT) + 3):
+            g.update()
+            if missile not in g.missiles:
+                break
+        self.assertNotIn(missile, g.missiles)
+        self.assertFalse(g.set_delta_waypoint("1", missile.id, 300.0, 0.0))
+
+    def test_dark_delta_second_leg_gets_speed_and_damage_boost(self):
+        g = self.make_delta_game("dark")
+        missile = self.launch_delta(g)
+        self.assertTrue(g.set_delta_waypoint("1", missile.id, 200.0, 0.0))
+        self.advance_to_first_waypoint(g, missile)
+        self.assertIn(missile, g.missiles)
+        self.assertEqual(missile.delta_leg, 1)
+        self.assertEqual((missile.speed, missile.damage), (280.0, 55000.0))
+        snap = next(m for m in g.snapshot()["missiles"] if m["id"] == missile.id)
+        self.assertEqual((snap["delta_leg"], snap["speed"], snap["damage"]), (1, 280.0, 55000.0))
+        self.assertFalse(snap["can_set_delta_waypoint"])
+
+    def test_delta_without_second_waypoint_explodes_at_first(self):
+        g = self.make_delta_game("dark")
+        missile = self.launch_delta(g)
+        self.advance_to_first_waypoint(g, missile)
+        self.assertNotIn(missile, g.missiles)
+
+    def test_light_delta_triples_speed_without_changing_damage(self):
+        g = self.make_delta_game("light")
+        missile = self.launch_delta(g)
+        self.assertEqual((missile.speed, missile.damage), (105.0, 10000.0))
+        self.assertTrue(g.set_delta_waypoint("1", missile.id, 200.0, 0.0))
+        self.advance_to_first_waypoint(g, missile)
+        self.assertEqual((missile.speed, missile.damage), (105.0, 10000.0))
+
+    def test_light_delta_boosts_omega_and_weapon_missiles(self):
+        omega_game = self.make_delta_game("light", extra_modules=["omega_rocket"])
+        self.assertTrue(omega_game.activate_module("1", "omega_rocket"))
+        self.assertTrue(omega_game.set_rocket_target("1", 200.0, 0.0))
+        omega = next(ms for ms in omega_game.missiles if ms.weapon == "omega_rocket")
+        self.assertEqual(omega.speed, 45.0)
+
+        dart_game = self.make_delta_game("light", weapon="dart_launcher")
+        dart_game.update()
+        dart = next(ms for ms in dart_game.missiles if ms.weapon == "dart_launcher")
+        self.assertEqual(dart.speed, 75.0)
+
+        rocket_game = self.make_delta_game("light", weapon="rocket_launcher")
+        rocket_game.update()
+        rocket = next(ms for ms in rocket_game.missiles if ms.weapon == "rocket_launcher")
+        self.assertEqual(rocket.speed, 75.0)
+
+
 class LeapModuleTest(unittest.TestCase):
     def make_leap_game(self, weapons, positions, modules, drones=None):
         players = [

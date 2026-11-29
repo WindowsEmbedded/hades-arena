@@ -163,6 +163,38 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertGreater(snap["weapon_effect_ticks"], 0)
         self.assertGreater(snap["weapon_effect_cd"], 0)
 
+    async def test_set_delta_waypoint_message_updates_missile(self):
+        (p1, _p2), (s1, _s2) = await self._start_full_game(count=2)
+        g = server_main.room.game
+        ship = g.ships["1"]
+        ship.combat_modules = ["delta_rocket"]
+        ship.combat_module_variants = ["dark"]
+        ship.delta_cd_ticks = 0
+        self.assertTrue(g.activate_module("1", "delta_rocket"))
+        self.assertTrue(g.set_rocket_target("1", ship.x + 100.0, ship.y))
+        state = await self._wait_for(
+            s1, "state",
+            lambda m: any(ms.get("weapon") == "delta_rocket"
+                          and ms.get("can_set_delta_waypoint")
+                          for ms in m.get("missiles", [])),
+        )
+        missile = next(ms for ms in state["missiles"]
+                       if ms["weapon"] == "delta_rocket")
+        await p1.send(json.dumps({
+            "type": "set_delta_waypoint",
+            "missile_id": missile["id"],
+            "x": ship.x,
+            "y": ship.y + 120.0,
+        }))
+        updated = await self._wait_for(
+            s1, "state",
+            lambda m: any(ms.get("id") == missile["id"]
+                          and ms.get("additional_waypoint")
+                          for ms in m.get("missiles", [])),
+        )
+        delta = next(ms for ms in updated["missiles"] if ms["id"] == missile["id"])
+        self.assertEqual(delta["additional_waypoint"], [round(ship.x, 1), round(ship.y + 120.0, 1)])
+
     async def test_game_continues_and_ends_for_spectators(self):
         (p1, p2, p3), (_s1, _s2, _s3) = await self._start_full_game(count=3)
         spec, ss = await self._join("观众", spectate=True)

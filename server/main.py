@@ -242,6 +242,14 @@ async def game_loop() -> None:
                                             float(msg.get("y", 0.0)))
                     except (TypeError, ValueError):
                         pass
+                elif msg.get("type") == "set_delta_waypoint" and player.ship_id:
+                    try:
+                        g.set_delta_waypoint(player.ship_id,
+                                             int(msg.get("missile_id", -1)),
+                                             float(msg.get("x", 0.0)),
+                                             float(msg.get("y", 0.0)))
+                    except (TypeError, ValueError):
+                        pass
                 elif msg.get("type") == "cancel_rocket" and player.ship_id:
                     g.cancel_rocket(player.ship_id)
                 elif msg.get("type") == "activate_drone" and player.ship_id:
@@ -448,7 +456,7 @@ async def handler(ws) -> None:
                            "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",
                            "cancel_destiny", "set_bond_target", "cancel_bond",
-                           "set_rocket_target", "cancel_rocket",
+                           "set_rocket_target", "set_delta_waypoint", "cancel_rocket",
                            "activate_drone", "cancel_leap"):
                 player = room.players.get(ws)
                 if player is not None and room.status == "playing":

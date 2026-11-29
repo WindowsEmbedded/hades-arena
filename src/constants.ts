@@ -216,6 +216,9 @@ export interface VariantEffect {
   enemyShieldAbsorptionPct?: number;
   auraDuration?: number;
   equipHpBoostPct?: number;
+  deltaSpeedIncrPct?: number;
+  deltaDamageIncrPct?: number;
+  projectileSpeedIncrPct?: number;
 }
 
 // 基础效果与变种附加效果叠加。键格式为“基础模组 key:变种”。
@@ -238,6 +241,13 @@ export const VARIANT_EFFECTS: Record<string, VariantEffect> = {
   'omega:dark': {
     enemyShieldAbsorptionPct: 25,
     auraDuration: 4.5,
+  },
+  'delta_rocket:light': {
+    projectileSpeedIncrPct: 200,
+  },
+  'delta_rocket:dark': {
+    deltaSpeedIncrPct: 700,
+    deltaDamageIncrPct: 450,
   },
 };
 export function moduleDisplayName(label: string, variant: ModuleVariant): string {

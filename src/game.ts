@@ -180,6 +180,11 @@ interface MissileSnap {
   weapon: string;
   variant?: ModuleVariant;
   area_heal_total?: number;
+  speed?: number;
+  damage?: number;
+  delta_leg?: number;
+  additional_waypoint?: [number, number] | null;
+  can_set_delta_waypoint?: boolean;
   hp: number;
   max_hp: number;
   emp_ticks?: number;
@@ -374,6 +379,7 @@ export class GameScreen {
   private lastCursor: { x: number; y: number } | null = null;
   private dragBelt: { x: number; y: number } | null = null;
   private selectMode: 'off' | 'picking' | 'confirming' = 'off';
+  private deltaWaypointPicking = false;
   private teleportPicking = false;
   private hoveredModule: string | null = null;
   private moduleStatusEls: Record<string, HTMLSpanElement> = {};
@@ -494,7 +500,7 @@ export class GameScreen {
     this.inspected = opts.myShipId ? { kind: 'ship', id: opts.myShipId } : null;
 
     this.sailBtnEl.addEventListener('click', () => {
-      if (this.selectMode === 'off') this.handleF2();
+      if (this.selectMode === 'off' && !this.deltaWaypointPicking) this.handleF2();
     });
     this.yesBtnEl.addEventListener('click', () => this.confirmPicked());
     this.noBtnEl.addEventListener('click', () => this.handleF3OrEsc());
@@ -783,6 +789,15 @@ export class GameScreen {
         }
         return;
       }
+      if (this.deltaWaypointPicking) {
+        const missile = this.deltaWaypointMissile();
+        if (missile && me && me.alive) {
+          this.send({ type: 'set_delta_waypoint', missile_id: missile.id, x: wx, y: wy });
+          this.deltaWaypointPicking = false;
+          this.updateSelHint();
+        }
+        return;
+      }
       if (this.teleportPicking) {
         const belt = this.nearestBelt(wx, wy);
         if (belt && me && me.alive) {
@@ -940,9 +955,24 @@ export class GameScreen {
     this.rangeBtnEl.classList.toggle('active', this.rangeToggle);
   }
 
+  private deltaWaypointMissile(): MissileSnap | null {
+    if (!this.myShipId) return null;
+    return this.missiles.find((ms) => (
+      ms.from === this.myShipId
+      && ms.weapon === 'delta_rocket'
+      && !!ms.can_set_delta_waypoint
+    )) || null;
+  }
+
   private handleF2(): void {
     const me = this.myShip();
     if (!me || !me.alive) return;
+    if (this.selectMode === 'off' && !this.bondPicking && !this.rocketAiming
+        && !this.teleportPicking && !this.dronePicking && this.deltaWaypointMissile()) {
+      this.deltaWaypointPicking = true;
+      this.updateSelHint();
+      return;
+    }
     if (this.selectMode === 'confirming' && this.pickedBelt) {
       this.confirmPicked();
       return;
@@ -1023,6 +1053,8 @@ export class GameScreen {
       return '可用';
     }
     if (key === 'delta_rocket' || key === 'omega_rocket') {
+      if (key === 'delta_rocket' && ship.id === this.myShipId
+          && this.deltaWaypointMissile()) return '可追加航点';
       if (ship.rocketPhase === 'aiming' && ship.rocketModule === key) return '瞄准中';
       const cd = key === 'delta_rocket' ? ship.deltaCd : ship.omegaCd;
       return cd > 0 ? `CD ${cd.toFixed(1)}s` : '可用';
@@ -1121,6 +1153,11 @@ export class GameScreen {
   }
 
   private handleF3OrEsc(): void {
+    if (this.deltaWaypointPicking) {
+      this.deltaWaypointPicking = false;
+      this.updateSelHint();
+      return;
+    }
     if (this.bondPicking) {
       this.bondPicking = false;
       this.send({ type: 'cancel_bond' });
@@ -1224,6 +1261,13 @@ export class GameScreen {
   }
 
   private updateSelHint(): void {
+    if (this.deltaWaypointPicking) {
+      this.selHintEl.textContent = '请单击选择德尔塔火箭第二航点（ESC/F3 取消）';
+      this.selHintEl.style.display = 'block';
+      this.confirmRowEl.style.display = 'none';
+      this.hintEl.style.display = 'none';
+      return;
+    }
     if (this.bondPicking) {
       this.selHintEl.textContent = '请单击选择捆绑目标敌舰（ESC 取消）';
       this.selHintEl.style.display = 'block';
@@ -1280,6 +1324,10 @@ export class GameScreen {
     if (snap.circle) this.circle = snap.circle;
     this.hiddenBelts = new Set(snap.hidden_belt_ids || []);
     this.missiles = snap.missiles || [];
+    if (this.deltaWaypointPicking && !this.deltaWaypointMissile()) {
+      this.deltaWaypointPicking = false;
+      this.updateSelHint();
+    }
     const snapById = new Map<string, ShipSnap>(snap.ships.map((s) => [s.id, s]));
     for (const s of snap.ships) {
       let rs = this.ships.get(s.id);
@@ -1772,10 +1820,13 @@ export class GameScreen {
     this.moduleIconsEl.style.display = shown.kind === 'ship' ? 'flex' : 'none';
     // title + status of the shown target
     if (shown.kind === 'missile') {
-      this.shipTitleEl.textContent = `导弹 · ${WEAPONS[shown.ms.weapon as WeaponKey]?.label || shown.ms.weapon}`;
-      this.shipStatusEl.textContent = (shown.ms.emp_ticks || 0) > 0
-        ? `已瘫痪 ${((shown.ms.emp_ticks || 0) * 0.05).toFixed(1)}s`
-        : '飞向目标';
+      const ms = shown.ms;
+      this.shipTitleEl.textContent = `导弹 · ${WEAPONS[ms.weapon as WeaponKey]?.label || ms.weapon}`;
+      const leg = ms.weapon === 'delta_rocket'
+        ? `第${(ms.delta_leg || 0) + 1}航段 · ` : '';
+      this.shipStatusEl.textContent = (ms.emp_ticks || 0) > 0
+        ? `已瘫痪 ${((ms.emp_ticks || 0) * 0.05).toFixed(1)}s`
+        : `${leg}${(ms.speed || 0).toFixed(1)} AU/s`;
       this.tpBarEl.style.display = 'none';
     } else {
       const ship = shown.ship;
@@ -1805,7 +1856,8 @@ export class GameScreen {
     if (this.detailMode) this.updateDetailPanel();
     // sail/confirm only apply to the own ship
     const showingOwnShip = !this.spectator && shown.kind === 'ship' && shown.ship.id === this.myShipId;
-    this.sailBtnEl.style.visibility = showingOwnShip ? 'visible' : 'hidden';
+    this.sailBtnEl.style.visibility = showingOwnShip || this.deltaWaypointMissile()
+      ? 'visible' : 'hidden';
     this.confirmRowEl.style.display = this.selectMode === 'confirming' && showingOwnShip ? 'flex' : 'none';
     // module icons follow the shown target (hidden for missiles)
     const iconShip = shown.kind === 'ship' ? shown.ship : null;
@@ -1933,6 +1985,7 @@ export class GameScreen {
     this.hiddenBelts = new Set();
     this.inspected = this.myShipId ? { kind: 'ship', id: this.myShipId } : null;
     this.selectMode = 'off';
+    this.deltaWaypointPicking = false;
     this.teleportPicking = false;
     this.bondPicking = false;
     this.rocketAiming = null;
@@ -2379,10 +2432,12 @@ export class GameScreen {
       title.textContent = `导弹 · ${moduleDisplayName(w?.label || ms.weapon, variant)}`;
       panel.appendChild(title);
       this.addDetailRow(panel, '生命', `${Math.ceil(ms.hp)}/${ms.max_hp}`);
-      if (w.missileSpeed) this.addDetailRow(panel, '速度', `${w.missileSpeed} AU/s`);
+      const missileSpeed = ms.speed ?? w.missileSpeed;
+      const missileDamage = ms.damage ?? w.missileDamage;
+      if (missileSpeed) this.addDetailRow(panel, '速度', `${missileSpeed.toFixed(1)} AU/s`);
       if (w.missileDamage) {
         const rng = w.blast ? `（范围 ${w.blast} AU）` : '';
-        this.addDetailRow(panel, '爆炸伤害', `${w.missileDamage.toLocaleString()}${rng}`);
+        this.addDetailRow(panel, '爆炸伤害', `${Math.round(missileDamage || 0).toLocaleString()}${rng}`);
       }
       if (w.suppressionDamage) {
         const rng = w.suppressionBlast ? `（范围 ${w.suppressionBlast} AU）` : '';
@@ -2391,6 +2446,16 @@ export class GameScreen {
       if ((ms.area_heal_total || 0) > 0) {
         const healRange = w.blast ? `（范围 ${w.blast} AU）` : '';
         this.addDetailRow(panel, '爆炸治疗', `${(ms.area_heal_total || 0).toLocaleString()}${healRange}`);
+      }
+      if (ms.weapon === 'delta_rocket') {
+        this.addDetailRow(panel, '航段', (ms.delta_leg || 0) === 0 ? '第一航段' : '第二航段');
+        if (ms.can_set_delta_waypoint) this.addDetailRow(panel, '追加航点', '可用（F2）');
+        const deltaEffect = VARIANT_EFFECTS[`delta_rocket:${variant}`];
+        if (deltaEffect?.projectileSpeedIncrPct) {
+          this.addDetailRow(panel, '光物质', `弹丸速度 +${deltaEffect.projectileSpeedIncrPct}%`);
+        } else if (deltaEffect?.deltaSpeedIncrPct) {
+          this.addDetailRow(panel, '暗物质', `第一航点后速度 +${deltaEffect.deltaSpeedIncrPct}% · 伤害 +${deltaEffect.deltaDamageIncrPct}%`);
+        }
       }
       panel.hidden = false;
       return;
@@ -2478,6 +2543,17 @@ export class GameScreen {
           this.addDetailRow(panel, '火箭变种', `额外 ${rocketEffect.extraProjectileStrengths.length} 发（${strengths}）`);
         } else if (rocketEffect?.explosionHealTotal) {
           this.addDetailRow(panel, '火箭变种', `爆炸治疗 ${rocketEffect.explosionHealTotal}（范围 ${w.blast} AU）`);
+        }
+      }
+      const deltaIndex = ship.combatModules.indexOf('delta_rocket');
+      if (deltaIndex >= 0) {
+        const deltaVariant = ship.combatModuleVariants[deltaIndex] || 'none';
+        const deltaEffect = VARIANT_EFFECTS[`delta_rocket:${deltaVariant}`];
+        if (deltaEffect?.projectileSpeedIncrPct) {
+          this.addDetailRow(panel, '德尔塔变种', `所有舰载导弹速度 +${deltaEffect.projectileSpeedIncrPct}%（永久）`);
+        } else if (deltaEffect?.deltaSpeedIncrPct) {
+          this.addDetailRow(panel, '德尔塔变种',
+            `第一航点后速度 +${deltaEffect.deltaSpeedIncrPct}% · 伤害 +${deltaEffect.deltaDamageIncrPct}%`);
         }
       }
       if (ship.weapon === 'chain_ray') {
@@ -3161,6 +3237,25 @@ export class GameScreen {
       ctx.lineTo(dx, dy);
       ctx.stroke();
       ctx.setLineDash([]);
+      let finalX = dx;
+      let finalY = dy;
+      if (ms.additional_waypoint) {
+        finalX = this.toScreenX(ms.additional_waypoint[0]);
+        finalY = this.toScreenY(ms.additional_waypoint[1]);
+        ctx.beginPath();
+        ctx.setLineDash([7, 5]);
+        ctx.strokeStyle = own ? 'rgba(128,216,251,0.65)' : 'rgba(255,96,142,0.5)';
+        ctx.lineWidth = 1.2;
+        ctx.moveTo(dx, dy);
+        ctx.lineTo(finalX, finalY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(finalX, finalY, 5, 0, Math.PI * 2);
+        ctx.strokeStyle = own ? '#80D8FB' : '#FF608E';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
       const wdef = WEAPONS[ms.weapon as WeaponKey];
       const selMs = this.inspected?.kind === 'missile' && this.inspected.id === ms.id;
       if (this.altHeld || selMs) {
@@ -3168,7 +3263,7 @@ export class GameScreen {
       if (wdef.blast) {
         const br = wdef.blast * this.transform.scale;
         ctx.beginPath();
-        ctx.arc(dx, dy, br, 0, Math.PI * 2);
+        ctx.arc(finalX, finalY, br, 0, Math.PI * 2);
         ctx.fillStyle = own ? 'rgba(255,90,90,0.10)' : 'rgba(255,90,90,0.05)';
         ctx.fill();
         ctx.strokeStyle = own ? 'rgba(255,90,90,0.4)' : 'rgba(255,90,90,0.22)';

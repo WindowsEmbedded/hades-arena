@@ -89,6 +89,13 @@ VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
     ("shield", "omega", "light"): {
         "equip_hp_boost_pct": 150.0,
     },
+    ("combat", "delta_rocket", "dark"): {
+        "delta_speed_incr_pct": 700.0,
+        "delta_damage_incr_pct": 450.0,
+    },
+    ("combat", "delta_rocket", "light"): {
+        "projectile_speed_incr_pct": 200.0,
+    },
 }
 
 
@@ -672,6 +679,8 @@ class Missile:
     bomb_trigger_ticks: int = 0
     variant: str = "none"
     area_heal_total: float = 0.0
+    delta_leg: int = 0
+    additional_waypoint: Optional[Tuple[float, float]] = None
 
 
 class Game:
@@ -1395,6 +1404,24 @@ class Game:
         """Return additive weapon-variant behavior configured for this ship."""
         return VARIANT_EFFECTS.get(("weapon", ship.weapon, ship.weapon_variant), {})
 
+    def _combat_module_variant(self, ship: Ship, module: str) -> str:
+        try:
+            index = ship.combat_modules.index(module)
+        except ValueError:
+            return "none"
+        if index >= len(ship.combat_module_variants):
+            return "none"
+        return ship.combat_module_variants[index]
+
+    def _combat_module_effect(self, ship: Ship, module: str) -> Dict[str, Any]:
+        variant = self._combat_module_variant(ship, module)
+        return VARIANT_EFFECTS.get(("combat", module, variant), {})
+
+    def _projectile_speed_multiplier(self, ship: Ship) -> float:
+        """Light Delta Rocket boosts every missile launched by its owner ship."""
+        effect = self._combat_module_effect(ship, "delta_rocket")
+        return 1.0 + float(effect.get("projectile_speed_incr_pct", 0.0)) / 100.0
+
     def _weapon_activation(self, ship: Ship) -> Dict[str, Any]:
         """Return the active-variant descriptor, or an empty mapping."""
         return self._weapon_variant_effect(ship).get("activation") or {}
@@ -1839,6 +1866,7 @@ class Game:
         extra_strengths = [float(v) for v in effect.get("extra_projectile_strengths", [])]
         strengths = [1.0, *extra_strengths]
         lane_offset = float(effect.get("lane_offset_au", 0.0))
+        projectile_speed = ms["speed"] * self._projectile_speed_multiplier(ship)
         dx, dy = tgt.x - ship.x, tgt.y - ship.y
         distance = math.hypot(dx, dy) or 1.0
         px, py = -dy / distance, dx / distance
@@ -1852,7 +1880,7 @@ class Game:
                 x=ship.x + px * lane, y=ship.y + py * lane,
                 dest_x=tgt.x + px * lane, dest_y=tgt.y + py * lane,
                 weapon=ship.weapon,
-                speed=ms["speed"], damage=ms["damage"] * ship.damage_mult * strength,
+                speed=projectile_speed, damage=ms["damage"] * ship.damage_mult * strength,
                 blast=ms["blast"], hp=ms["hp"],
                 max_hp=ms["hp"],
                 suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
@@ -1882,7 +1910,18 @@ class Game:
             step = ms.speed * dt
             if d <= step:
                 ms.x, ms.y = ms.dest_x, ms.dest_y
-                self._explode_missile(ms)
+                if (ms.weapon == "delta_rocket" and ms.delta_leg == 0
+                        and ms.additional_waypoint is not None):
+                    ms.dest_x, ms.dest_y = ms.additional_waypoint
+                    ms.additional_waypoint = None
+                    ms.delta_leg = 1
+                    effect = VARIANT_EFFECTS.get(
+                        ("combat", "delta_rocket", ms.variant), {})
+                    ms.speed *= 1.0 + float(effect.get("delta_speed_incr_pct", 0.0)) / 100.0
+                    ms.damage *= 1.0 + float(effect.get("delta_damage_incr_pct", 0.0)) / 100.0
+                    remaining.append(ms)
+                else:
+                    self._explode_missile(ms)
             else:
                 ms.x += dx / d * step
                 ms.y += dy / d * step
@@ -2458,15 +2497,18 @@ class Game:
 
     def _launch_rocket(self, ship: Ship, module: str, x: float, y: float) -> None:
         rcfg = COMBAT_MODULES[module]["rocket"]
+        variant = self._combat_module_variant(ship, module)
         self._missile_id += 1
         self.missiles.append(Missile(
             id=self._missile_id, from_id=ship.id,
             x=ship.x, y=ship.y, dest_x=x, dest_y=y,
             weapon=module,
-            speed=rcfg["speed"], damage=rcfg["damage"], blast=rcfg["blast"], hp=rcfg["hp"],
+            speed=rcfg["speed"] * self._projectile_speed_multiplier(ship),
+            damage=rcfg["damage"], blast=rcfg["blast"], hp=rcfg["hp"],
             max_hp=rcfg["hp"],
             suppression_damage=rcfg.get("suppression_damage", 0.0),
             suppression_blast=rcfg.get("suppression_blast", 0.0),
+            variant=variant,
         ))
         self.events.append({"kind": "missile_launch", "from": ship.id, "to": "", "weapon": module})
 
@@ -2504,6 +2546,25 @@ class Game:
         ship.rocket_phase = "ready"
         ship.rocket_module = ""
         return True
+
+    def set_delta_waypoint(self, ship_id: str, missile_id: int,
+                           x: float, y: float) -> bool:
+        """Attach the one-time second waypoint while a Delta is on leg one."""
+        ship = self.ships.get(ship_id)
+        if ship is None or not ship.alive:
+            return False
+        for ms in self.missiles:
+            if (ms.id != missile_id or ms.from_id != ship_id
+                    or ms.weapon != "delta_rocket" or ms.delta_leg != 0
+                    or ms.additional_waypoint is not None):
+                continue
+            bounds = map_bounds()
+            ms.additional_waypoint = (
+                _clamp(x, bounds["min_x"], bounds["max_x"]),
+                _clamp(y, bounds["min_y"], bounds["max_y"]),
+            )
+            return True
+        return False
 
     def cancel_rocket(self, ship_id: str) -> bool:
         ship = self.ships.get(ship_id)
@@ -2802,6 +2863,16 @@ class Game:
                  "weapon": ms.weapon,
                  "variant": ms.variant,
                  "area_heal_total": round(ms.area_heal_total, 1),
+                 "speed": round(ms.speed, 1),
+                 "damage": round(ms.damage, 1),
+                 "delta_leg": ms.delta_leg,
+                 "additional_waypoint": (
+                     [round(ms.additional_waypoint[0], 1),
+                      round(ms.additional_waypoint[1], 1)]
+                     if ms.additional_waypoint else None),
+                 "can_set_delta_waypoint": (
+                     ms.weapon == "delta_rocket" and ms.delta_leg == 0
+                     and ms.additional_waypoint is None),
                  "hp": round(ms.hp, 1), "max_hp": ms.max_hp,
                  "emp_ticks": ms.emp_ticks,
                  "is_bomb": ms.is_bomb,
