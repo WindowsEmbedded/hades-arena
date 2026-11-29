@@ -39,10 +39,19 @@ HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × w
 # Base module key stays unchanged; variant effects are composed on top of the
 # base stats instead of replacing them. Only laser variants are enabled now.
 MODULE_VARIANTS: Dict[str, Dict[str, Set[str]]] = {
-    "weapon": {"laser": {"light", "dark"}},
-    "shield": {},
-    "combat": {},
-    "drone": {},
+    "weapon": {
+        "laser": {"light", "dark"},
+        "rocket_launcher": {"light", "dark"},
+    },
+    "shield": {"omega": {"light", "dark"}},
+    "combat": {
+        "fortify": {"light", "dark"},
+        "delta_rocket": {"light", "dark"},
+    },
+    "drone": {
+        "rocket": {"light", "dark"},
+        "cerb_drone": {"light", "dark"},
+    },
 }
 # (category, base module, variant) -> {"statAdd": {...}, "auras": [...]}
 # Placeholder interface for future light/dark effects (e.g. dark Omega shield

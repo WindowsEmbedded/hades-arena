@@ -2347,7 +2347,9 @@ export class GameScreen {
               ? `冷却 ${ship.shieldTimer.toFixed(1)}s`
               : '可用';
         }
-        this.addDetailRow(panel, '护盾', txt);
+        const shieldLabel = SHIELDS[ship.shieldType]?.label || ship.shieldType;
+        this.addDetailRow(panel, '护盾',
+                         `${moduleDisplayName(shieldLabel, ship.shieldVariant)} · ${txt}`);
       }
       this.addDetailRow(panel, '武器', moduleDisplayName(w.label, ship.weaponVariant));
       if (ship.weapon === 'chain_ray') {
@@ -2375,7 +2377,9 @@ export class GameScreen {
       }
       if (ship.combatModules && ship.combatModules.length > 0) {
         const mods = ship.combatModules
-          .map((k) => `${COMBAT_MODULES[k]?.label || k}·${this.moduleStatusText(ship, k)}`)
+          .map((k, i) => `${moduleDisplayName(
+            COMBAT_MODULES[k]?.label || k,
+            ship.combatModuleVariants[i] || 'none')}·${this.moduleStatusText(ship, k)}`)
           .join('，');
         this.addDetailRow(panel, '战斗模组', mods);
       }

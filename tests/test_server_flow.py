@@ -232,7 +232,7 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(me["weapon"], "laser")
         self.assertEqual(me["weapon_variant"], "light")
         self.assertEqual(me["shield"], "omega")
-        self.assertEqual(me["shield_variant"], "none")   # shield variants not enabled yet
+        self.assertEqual(me["shield_variant"], "dark")
         self.assertEqual(me["combat_module_variants"][0], "none")
         await ws.send(json.dumps({"type": "set_weapon", "weapon": "laser", "variant": "dark"}))
         lobby2 = await self._wait_for(store, "lobby_state",

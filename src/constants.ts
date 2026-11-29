@@ -193,6 +193,12 @@ export interface LoadoutOption {
 // 当前开放变种的基础模组；后续光/暗变种模组在此登记。
 export const MODULE_VARIANTS: Record<string, readonly ('light' | 'dark')[]> = {
   laser: ['light', 'dark'],
+  rocket_launcher: ['light', 'dark'],
+  omega: ['light', 'dark'],
+  fortify: ['light', 'dark'],
+  delta_rocket: ['light', 'dark'],
+  rocket: ['light', 'dark'],
+  cerb_drone: ['light', 'dark'],
 };
 // 接口占位：基础效果 + 变种附加属性/光环，后续在此注册数值与 aura。
 export const VARIANT_EFFECTS: Record<string, { statAdd?: Record<string, number>; auras?: string[] }> = {};

@@ -2655,7 +2655,12 @@ class VariantModuleTest(unittest.TestCase):
         self.assertEqual(game.normalize_variant("weapon", "laser", "dark"), "dark")
         self.assertEqual(game.normalize_variant("weapon", "laser", "none"), "none")
         self.assertEqual(game.normalize_variant("weapon", "laser", "bogus"), "none")
-        self.assertEqual(game.normalize_variant("shield", "omega", "dark"), "none")
+        self.assertEqual(game.normalize_variant("weapon", "rocket_launcher", "light"), "light")
+        self.assertEqual(game.normalize_variant("shield", "omega", "dark"), "dark")
+        self.assertEqual(game.normalize_variant("combat", "fortify", "light"), "light")
+        self.assertEqual(game.normalize_variant("combat", "delta_rocket", "dark"), "dark")
+        self.assertEqual(game.normalize_variant("drone", "rocket", "light"), "light")
+        self.assertEqual(game.normalize_variant("drone", "cerb_drone", "dark"), "dark")
         self.assertEqual(game.normalize_variant("combat", "emp", "light"), "none")
 
     def test_laser_variant_keeps_base_stats_and_snapshot(self):
