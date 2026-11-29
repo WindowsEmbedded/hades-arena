@@ -1,3 +1,0 @@
-tensorflow-cpu>=2.15
-websockets>=12
-numpy>=1.24

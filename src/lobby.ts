@@ -25,7 +25,6 @@ export class Lobby {
   private onModuleChange?: (slot: number, module: string) => void;
   private onDroneChange?: (slot: number, module: string) => void;
   private onSpectate?: (url: string, name: string) => void;
-  private onExport?: (payload: { weapon: string; shield: string; combat_modules: string[]; drone_modules: string[] }) => void;
 
   private serverAddr: HTMLInputElement;
   private playerName: HTMLInputElement;
@@ -35,7 +34,6 @@ export class Lobby {
   private droneSelects: HTMLSelectElement[] = [];
   private connectBtn: HTMLButtonElement;
   private spectateBtn: HTMLButtonElement;
-  private exportBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
   private hostControls: HTMLDivElement;
   private targetCount: HTMLSelectElement;
@@ -58,7 +56,6 @@ export class Lobby {
     onModuleChange?: (slot: number, module: string) => void;
     onDroneChange?: (slot: number, module: string) => void;
     onSpectate?: (url: string, name: string) => void;
-    onExport?: (payload: { weapon: string; shield: string; combat_modules: string[]; drone_modules: string[] }) => void;
   }) {
     this.serverAddr = $(doc, 'serverAddr');
     this.playerName = $(doc, 'playerName');
@@ -68,7 +65,6 @@ export class Lobby {
     this.droneSelects = [1, 2].map((n) => $(doc, `drone${n}`));
     this.connectBtn = $(doc, 'connectBtn');
     this.spectateBtn = $(doc, 'spectateBtn');
-    this.exportBtn = $(doc, 'exportBtn');
     this.statusEl = $(doc, 'status');
     this.hostControls = $(doc, 'hostControls');
     this.targetCount = $(doc, 'targetCount');
@@ -84,7 +80,6 @@ export class Lobby {
     this.onModuleChange = opts.onModuleChange;
     this.onDroneChange = opts.onDroneChange;
     this.onSpectate = opts.onSpectate;
-    this.onExport = opts.onExport;
 
     this.weapon.replaceChildren();
     for (const key of WEAPON_KEYS) {
@@ -167,15 +162,6 @@ export class Lobby {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
       this.onConnectClick?.(url, name, weapon, shield, this.moduleSelects.map((sel) => sel.value), this.droneSelects.map((sel) => sel.value));
-    });
-
-    this.exportBtn.addEventListener('click', () => {
-      this.onExport?.({
-        weapon: this.weapon.value,
-        shield: this.shield.value,
-        combat_modules: this.moduleSelects.map((sel) => sel.value),
-        drone_modules: this.droneSelects.map((sel) => sel.value),
-      });
     });
 
     this.spectateBtn.addEventListener('click', () => {

@@ -6,7 +6,6 @@ Values come from the userxinos.github.io/HadesSpace wiki data
 from __future__ import annotations
 
 import math
-import os
 import random
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -22,7 +21,7 @@ SHIP_HP = 10000.0          # battleship lv7 HP
 SHIP_RADIUS = 50.0         # AU (rendering / hit visuals only)
 ARRIVE_EPS = 2.0           # AU
 PARK_OFFSET_AU = 35.0      # ship parks below the asteroid after arrival
-MATCH_SECONDS = float(os.environ.get("HS_MATCH_SECONDS", 220.0))  # 可由环境变量缩短（AI 自对弈用短局）
+MATCH_SECONDS = 220.0      # Blue Star Lifetime
 
 # shrinking circle (toxic zone)
 CIRCLE_CENTER = (0.0, 0.0)
@@ -35,7 +34,7 @@ CENTER_BELT_MIN_DIST = 105.0
 CENTER_BELT_MAX_DIST = 126.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
-HEX_RINGS = int(os.environ.get("HS_MAP_RINGS", "3"))  # 可由环境变量设置地图圈数 0-3（AI 训练用）
+HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
 
 WEAPONS: Dict[str, Dict[str, Any]] = {
     "battery": {
@@ -665,8 +664,6 @@ class Game:
         for k in range(1, HEX_RINGS + 1):
             ring_sectors[k] = [(q, r) for q, r, kk in sector_centers() if kk == k]
         for ring_key, ring in (("center", 0), ("r1", 1), ("r2", 2), ("r3", 3)):
-            if ring not in ring_sectors:
-                continue  # 地图圈数不足时跳过不存在的环
             variants = groups[ring_key]
             for q, r in ring_sectors[ring]:
                 variant = rng.choice(variants)
