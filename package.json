@@ -11,10 +11,11 @@
     "server": ".venv/bin/python3 server/main.py",
     "test:server": ".venv/bin/python3 -m unittest discover -s tests -v",
     "dist:server": "npm run gen:icons && .venv/bin/python3 -m PyInstaller packaging/hades-server.spec --distpath dist/server --workpath build/pyinstaller --noconfirm",
-    "dist:linux": "npm run build && npm run gen:icons && electron-builder --linux AppImage",
-    "dist:win": "npm run build && npm run gen:icons && electron-builder --win portable",
+    "dist:linux": "npm run build && npm run gen:icons && electron-builder --linux AppImage --config.directories.output=dist/client-linux",
+    "dist:win": "npm run build && npm run gen:icons && electron-builder --win portable --config.directories.output=dist/client-win",
     "dist:android": "npm run gen:icons && node scripts/build-android.mjs",
     "dist:server:win": "npm run gen:icons && node scripts/build-server-win.mjs",
+    "dist:all": "node scripts/build-all.mjs",
     "gen:icons": "node scripts/gen-icons.mjs"
   },
   "devDependencies": {

@@ -4,11 +4,22 @@
 
 | 产物 | 命令 | 输出 | 说明 |
 |---|---|---|---|
+| 全部五类产物 | `npm run dist:all` | `dist/release/` | 依次构建双平台客户端、Android APK 和双平台服务端并汇总 |
 | Linux 服务端 ELF | `npm run dist:server` | `dist/server/hades-arena-server` | PyInstaller 单文件，自带网页前端 + WebSocket |
-| Linux 桌面客户端 | `npm run dist:linux` | `dist/desktop/Hades Arena-*.AppImage` | Electron AppImage（ELF 可执行） |
+| Linux 桌面客户端 | `npm run dist:linux` | `dist/client-linux/*.AppImage` | Electron AppImage（ELF 可执行） |
 | Windows 服务端 .exe | `npm run dist:server:win` | `dist/server/hades-arena-server.exe` | wine 交叉构建：自动下载 Windows 嵌入式 Python + PyInstaller 并打包，Linux 上即可产出 |
-| Windows 桌面客户端 .exe | `npm run dist:win`（在 Windows 上） | `dist/desktop/Hades Arena-*-portable.exe` | electron-builder 打 portable；Linux 上构建需要 wine |
+| Windows 桌面客户端 .exe | `npm run dist:win`（在 Windows 上） | `dist/client-win/*-portable.exe` | electron-builder 打 portable；Linux 上构建需要 wine |
 | Android APK | `npm run dist:android` | `android/app/build/outputs/apk/debug/app-debug.apk` | 需要 JDK 17+ 与 Android SDK（Android Studio） |
+
+`npm run dist:all` 会生成并汇总：
+
+- `dist/release/hades-arena-client-win.exe`
+- `dist/release/hades-arena-client-linux.AppImage`
+- `dist/release/hades-arena-android.apk`
+- `dist/release/hades-arena-server-linux`
+- `dist/release/hades-arena-server-win.exe`
+
+可用 `npm run dist:all -- --dry-run` 只检查执行顺序，不启动实际构建。
 
 ## 通用前提
 
