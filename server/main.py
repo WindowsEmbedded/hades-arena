@@ -63,12 +63,16 @@ class Player:
         self.id = pid
         self.name = name
         self.weapon = weapon
+        self.weapon_variant = "none"
         self.ws = ws
         self.host = False
         self.ship_id: Optional[str] = None
         self.shield = "none"
+        self.shield_variant = "none"
         self.combat_modules: list = ["", "", "", ""]  # 4 combat module slots
+        self.combat_module_variants: list = ["none", "none", "none", "none"]
         self.drone_modules: list = ["", ""]  # 2 drone module slots
+        self.drone_module_variants: list = ["none", "none"]
         self.spectator = False  # 观战者：不占玩家名额、无 ship_id
 
 
@@ -135,9 +139,13 @@ def lobby_payload() -> Dict[str, Any]:
                 "id": p.id,
                 "name": p.name,
                 "weapon": p.weapon,
+                "weapon_variant": p.weapon_variant,
                 "shield": p.shield,
+                "shield_variant": p.shield_variant,
                 "combat_modules": p.combat_modules,
+                "combat_module_variants": p.combat_module_variants,
                 "drone_modules": p.drone_modules,
+                "drone_module_variants": p.drone_module_variants,
                 "host": p.host,
             }
             for p in room.players.values()
@@ -166,6 +174,7 @@ async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) 
                 "id": s.player_id,
                 "name": s.name,
                 "weapon": s.weapon,
+                "weapon_variant": s.weapon_variant,
                 "color": s.color,
             }
             for s in g.ships.values() if s.player_id != 0
@@ -326,13 +335,31 @@ async def handler(ws) -> None:
                     _normalize_weapon(msg.get("weapon")),
                     ws,
                 )
+                player.weapon_variant = game.normalize_variant(
+                    "weapon", player.weapon, msg.get("weapon_variant"))
                 player.shield = _normalize_shield(msg.get("shield"))
-                raw_modules = msg.get("combat_modules") or []
-                player.combat_modules = (
-                    [m for m in raw_modules if m in game.COMBAT_MODULE_KEYS] + [""] * 4)[:4]
-                raw_drones = msg.get("drone_modules") or []
-                player.drone_modules = (
-                    [m for m in raw_drones if m in game.DRONE_MODULE_KEYS] + [""] * 2)[:2]
+                player.shield_variant = game.normalize_variant(
+                    "shield", player.shield, msg.get("shield_variant"))
+                raw_modules = list(msg.get("combat_modules") or [])
+                raw_module_variants = list(msg.get("combat_module_variants") or [])
+                combat_pairs = [
+                    (m, raw_module_variants[i] if i < len(raw_module_variants) else "none")
+                    for i, m in enumerate(raw_modules) if m in game.COMBAT_MODULE_KEYS
+                ][:4]
+                combat_pairs += [("", "none")] * (4 - len(combat_pairs))
+                player.combat_modules = [m for m, _v in combat_pairs]
+                player.combat_module_variants = [
+                    game.normalize_variant("combat", m, v) for m, v in combat_pairs]
+                raw_drones = list(msg.get("drone_modules") or [])
+                raw_drone_variants = list(msg.get("drone_module_variants") or [])
+                drone_pairs = [
+                    (m, raw_drone_variants[i] if i < len(raw_drone_variants) else "none")
+                    for i, m in enumerate(raw_drones) if m in game.DRONE_MODULE_KEYS
+                ][:2]
+                drone_pairs += [("", "none")] * (2 - len(drone_pairs))
+                player.drone_modules = [m for m, _v in drone_pairs]
+                player.drone_module_variants = [
+                    game.normalize_variant("drone", m, v) for m, v in drone_pairs]
                 room.next_pid += 1
                 room.players[ws] = player
                 if room.host_ws is None:
@@ -361,11 +388,15 @@ async def handler(ws) -> None:
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
                     player.weapon = _normalize_weapon(msg.get("weapon"))
+                    player.weapon_variant = game.normalize_variant(
+                        "weapon", player.weapon, msg.get("variant"))
                     await broadcast_lobby()
             elif mtype == "set_shield":
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
                     player.shield = _normalize_shield(msg.get("shield"))
+                    player.shield_variant = game.normalize_variant(
+                        "shield", player.shield, msg.get("variant"))
                     await broadcast_lobby()
             elif mtype == "set_module":
                 player = room.players.get(ws)
@@ -377,10 +408,17 @@ async def handler(ws) -> None:
                     if 0 <= slot < 4:
                         module = _normalize_module(msg.get("module"))
                         modules = list(player.combat_modules)
+                        variants = list(player.combat_module_variants)
                         if module:
-                            modules = [m if m != module else "" for m in modules]
+                            for i, m in enumerate(modules):
+                                if m == module:
+                                    modules[i] = ""
+                                    variants[i] = "none"
                         modules[slot] = module
+                        variants[slot] = game.normalize_variant(
+                            "combat", module, msg.get("variant"))
                         player.combat_modules = modules
+                        player.combat_module_variants = variants
                         await broadcast_lobby()
             elif mtype == "set_drone_module":
                 player = room.players.get(ws)
@@ -392,10 +430,17 @@ async def handler(ws) -> None:
                     if 0 <= slot < 2:
                         module = _normalize_drone(msg.get("module"))
                         drones = list(player.drone_modules)
+                        variants = list(player.drone_module_variants)
                         if module:
-                            drones = [d if d != module else "" for d in drones]
+                            for i, d in enumerate(drones):
+                                if d == module:
+                                    drones[i] = ""
+                                    variants[i] = "none"
                         drones[slot] = module
+                        variants[slot] = game.normalize_variant(
+                            "drone", module, msg.get("variant"))
                         player.drone_modules = drones
+                        player.drone_module_variants = variants
                         await broadcast_lobby()
             elif mtype in ("cmd", "pending", "activate_shield", "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",

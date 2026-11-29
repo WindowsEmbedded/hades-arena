@@ -1,4 +1,4 @@
-import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, DRONE_MODULES, DRONE_MODULE_ICONS, WeaponKey } from './constants.js';
+import { SHIP, WEAPONS, SHIELDS, MODULE_ICONS, CERBERUS_TYPES, CERBERUS_COLOR, COMBAT_MODULES, DRONE_MODULES, DRONE_MODULE_ICONS, WeaponKey, ModuleVariant, moduleDisplayName, variantSwatchColor } from './constants.js';
 
 function tintImage(img: HTMLImageElement, color: string): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -87,6 +87,7 @@ interface ShipSnap {
   hp: number;
   max_hp: number;
   weapon: string;
+  weapon_variant?: ModuleVariant;
   alive: boolean;
   target_id: string | null;
   targets: string[];
@@ -97,6 +98,7 @@ interface ShipSnap {
   damage_mult: number;
   fire_ticks: number;
   shield: string;
+  shield_variant?: ModuleVariant;
   shield_phase: string;
   shield_timer: number;
   shield_hp: number;
@@ -107,6 +109,7 @@ interface ShipSnap {
   cerberus_type?: string | null;
   cerberus_sector?: [number, number] | null;
   combat_modules?: string[];
+  combat_module_variants?: ModuleVariant[];
   emp_ticks?: number;
   emp_cd?: number;
   fortify_ticks?: number;
@@ -139,6 +142,7 @@ interface ShipSnap {
   drone_type?: string | null;
   drone_owner?: string | null;
   drone_modules?: string[];
+  drone_module_variants?: ModuleVariant[];
   drone_cds?: Record<string, number>;
   drone_lifetime?: number;
   drone_setup?: number;
@@ -233,6 +237,7 @@ interface RenderShip {
   id: string;
   color: string;
   weapon: string;
+  weaponVariant: ModuleVariant;
   name: string;
   cx: number;
   cy: number;
@@ -253,6 +258,7 @@ interface RenderShip {
   damageMult: number;
   fireTicks: number;
   shieldType: string;
+  shieldVariant: ModuleVariant;
   shieldPhase: string;
   shieldTimer: number;
   shieldHp: number;
@@ -263,6 +269,7 @@ interface RenderShip {
   cerberusType: string | null;
   cerberusSector: [number, number] | null;
   combatModules: string[];
+  combatModuleVariants: ModuleVariant[];
   empTicks: number;
   empCd: number;
   fortifyTicks: number;
@@ -295,6 +302,7 @@ interface RenderShip {
   droneType: string | null;
   droneOwner: string | null;
   droneModules: string[];
+  droneModuleVariants: ModuleVariant[];
   droneCds: Record<string, number>;
   droneLifetime: number;
   droneSetup: number;
@@ -319,6 +327,7 @@ interface RankingRow {
   rank: number;
   name: string;
   weapon: string;
+  weapon_variant?: ModuleVariant;
   alive: boolean;
 }
 
@@ -1260,7 +1269,9 @@ export class GameScreen {
       let rs = this.ships.get(s.id);
       if (!rs) {
         rs = {
-          id: s.id, color: s.color, weapon: s.weapon, name: s.name,
+          id: s.id, color: s.color, weapon: s.weapon,
+          weaponVariant: (s.weapon_variant || 'none') as ModuleVariant,
+          name: s.name,
           cx: s.x, cy: s.y, tx: s.x, ty: s.y,
           heading: s.heading, targetHeading: s.heading,
           hp: s.hp, maxHp: s.max_hp, alive: s.alive, waypoints: [],
@@ -1272,6 +1283,7 @@ export class GameScreen {
           damageMult: s.damage_mult || 1,
           fireTicks: s.fire_ticks || 0,
           shieldType: s.shield || 'none',
+          shieldVariant: (s.shield_variant || 'none') as ModuleVariant,
           shieldPhase: s.shield_phase || 'ready',
           shieldTimer: s.shield_timer || 0,
           shieldHp: s.shield_hp || 0,
@@ -1282,6 +1294,7 @@ export class GameScreen {
           cerberusType: s.cerberus_type || null,
           cerberusSector: s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null,
           combatModules: s.combat_modules || [],
+          combatModuleVariants: (s.combat_module_variants || []) as ModuleVariant[],
           empTicks: s.emp_ticks || 0,
           empCd: s.emp_cd || 0,
           fortifyTicks: s.fortify_ticks || 0,
@@ -1314,6 +1327,7 @@ export class GameScreen {
           droneType: s.drone_type || null,
           droneOwner: s.drone_owner || null,
           droneModules: s.drone_modules || [],
+          droneModuleVariants: (s.drone_module_variants || []) as ModuleVariant[],
           droneCds: s.drone_cds || {},
           droneLifetime: s.drone_lifetime || 0,
           droneSetup: s.drone_setup || 0,
@@ -1335,11 +1349,13 @@ export class GameScreen {
       rs.playerId = s.player_id;
       rs.targetId = s.target_id;
       rs.targets = s.targets || [];
+      rs.weaponVariant = (s.weapon_variant || 'none') as ModuleVariant;
       rs.laserRamp = s.laser_ramp || 0;
       rs.dualRamps = s.dual_ramps || [0, 0];
       rs.damageMult = s.damage_mult || 1;
       rs.fireTicks = s.fire_ticks || 0;
       rs.shieldType = s.shield || 'none';
+      rs.shieldVariant = (s.shield_variant || 'none') as ModuleVariant;
       rs.shieldPhase = s.shield_phase || 'ready';
       rs.shieldTimer = s.shield_timer || 0;
       rs.shieldHp = s.shield_hp || 0;
@@ -1350,6 +1366,7 @@ export class GameScreen {
       rs.cerberusType = s.cerberus_type || null;
       rs.cerberusSector = s.cerberus_sector ? [s.cerberus_sector[0], s.cerberus_sector[1]] : null;
       rs.combatModules = s.combat_modules || [];
+      rs.combatModuleVariants = (s.combat_module_variants || []) as ModuleVariant[];
       rs.empTicks = s.emp_ticks || 0;
       rs.empCd = s.emp_cd || 0;
       rs.fortifyTicks = s.fortify_ticks || 0;
@@ -1382,6 +1399,7 @@ export class GameScreen {
       rs.droneType = s.drone_type || null;
       rs.droneOwner = s.drone_owner || null;
       rs.droneModules = s.drone_modules || [];
+      rs.droneModuleVariants = (s.drone_module_variants || []) as ModuleVariant[];
       rs.droneCds = s.drone_cds || {};
       rs.droneLifetime = s.drone_lifetime || 0;
       rs.droneSetup = s.drone_setup || 0;
@@ -1447,6 +1465,16 @@ export class GameScreen {
     this.updateHud();
   }
 
+  private variantForModule(ship: RenderShip, key: string): ModuleVariant {
+    if (key === ship.weapon) return ship.weaponVariant;
+    if (key === ship.shieldType) return ship.shieldVariant;
+    const ci = ship.combatModules.indexOf(key);
+    if (ci >= 0) return ship.combatModuleVariants[ci] || 'none';
+    const di = (ship.droneModules || []).indexOf(key);
+    if (di >= 0) return ship.droneModuleVariants[di] || 'none';
+    return 'none';
+  }
+
   private buildModuleIcons(ship: RenderShip | null): void {
     const container = this.moduleIconsEl;
     container.replaceChildren();
@@ -1470,6 +1498,16 @@ export class GameScreen {
     for (const key of keys) {
       const wrap = document.createElement('div');
       wrap.className = 'modIcon';
+      const iconRow = document.createElement('div');
+      iconRow.className = 'iconRow';
+      const variant = this.variantForModule(ship, key);
+      if (variant !== 'none') {
+        const swatch = document.createElement('span');
+        swatch.className = 'variantSwatch ' + variant;
+        swatch.title = variant === 'light' ? '光物质变种' : '暗物质变种';
+        swatch.style.background = variantSwatchColor(variant, true);
+        iconRow.appendChild(swatch);
+      }
       const sq = document.createElement('div');
       sq.className = 'sq';
       const img = document.createElement('img');
@@ -1478,7 +1516,8 @@ export class GameScreen {
         : (MODULE_ICONS[key] || '');
       img.alt = key;
       sq.appendChild(img);
-      wrap.appendChild(sq);
+      iconRow.appendChild(sq);
+      wrap.appendChild(iconRow);
       const st = document.createElement('span');
       st.className = 'st';
       wrap.appendChild(st);
@@ -1524,7 +1563,7 @@ export class GameScreen {
         this.weaponStatusEl = st;
         const dpsSpan = document.createElement('span');
         dpsSpan.className = 'dps';
-        wrap.insertBefore(dpsSpan, sq);  // real-time DPS above the weapon icon
+        wrap.insertBefore(dpsSpan, iconRow);  // real-time DPS above the weapon icon
         this.weaponDpsEl = dpsSpan;
         if (ship.weapon === 'chain_ray') {
           this.chainIconImgEl = img;
@@ -1694,7 +1733,12 @@ export class GameScreen {
     // module icons follow the shown target (hidden for missiles)
     const iconShip = shown.kind === 'ship' ? shown.ship : null;
     const iconsKey = iconShip
-      ? `ship:${iconShip.id}:${(iconShip.combatModules || []).join(',')}|${(iconShip.droneModules || []).join(',')}`
+      ? `ship:${iconShip.id}:${iconShip.weapon}:${iconShip.weaponVariant}`
+        + `|${iconShip.shieldType}:${iconShip.shieldVariant}`
+        + `|${(iconShip.combatModules || []).join(',')}`
+        + `:${(iconShip.combatModuleVariants || []).join(',')}`
+        + `|${(iconShip.droneModules || []).join(',')}`
+        + `:${(iconShip.droneModuleVariants || []).join(',')}`
       : 'none';
     if (this.iconsKey !== iconsKey) {
       this.iconsKey = iconsKey;
@@ -2265,7 +2309,7 @@ export class GameScreen {
         this.addDetailRow(panel, '部署', `剩余 ${ship.droneSetup.toFixed(1)}s`);
       }
       if (w) {
-        this.addDetailRow(panel, '武器', w.label);
+        this.addDetailRow(panel, '武器', moduleDisplayName(w.label, ship.weaponVariant));
         this.addDetailRow(panel, 'DPS', `${this.shipDps(ship).toFixed(0)}`);
         this.addDetailRow(panel, '射程', `${w.range} AU`);
         if (w.minRange) this.addDetailRow(panel, '最小射程', `${w.minRange} AU`);
@@ -2305,7 +2349,7 @@ export class GameScreen {
         }
         this.addDetailRow(panel, '护盾', txt);
       }
-      this.addDetailRow(panel, '武器', w.label);
+      this.addDetailRow(panel, '武器', moduleDisplayName(w.label, ship.weaponVariant));
       if (ship.weapon === 'chain_ray') {
         const support = ship.chainMode === 'support';
         this.addDetailRow(panel, '模式', support ? '支援' : '攻击');

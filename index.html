@@ -121,6 +121,11 @@
     #tpSec { position: absolute; left: 5px; top: 0; bottom: 0; display: flex; align-items: center; font-size: 10px; color: #fff; text-shadow: 0 0 2px rgba(0,0,0,0.8); }
     .modIcon .sq.clickable { cursor: pointer; }
     .modIcon .sq img { max-width: 30px; max-height: 30px; width: auto; height: auto; object-fit: contain; }
+    .modIcon .iconRow { display: flex; align-items: center; justify-content: center; gap: 4px; }
+    .modIcon .variantSwatch {
+      width: 8px; height: 8px; border-radius: 2px; flex: none;
+      border: 1px solid rgba(220,230,245,.7);
+    }
     .modIcon .st { font-size: 11px; color: #cfe4f5; margin-top: 3px; height: 15px; white-space: nowrap; }
     .modIcon .dps { display: block; font-size: 10px; color: #ffd76a; margin-bottom: 2px; white-space: nowrap; }
     #dualBar {
@@ -230,7 +235,7 @@
     }
     #moduleStrip { display: flex; gap: 8px; width: max-content; }
     #moduleStrip .loadoutTile {
-      flex: 0 0 auto; width: 64px; height: 88px; padding: 6px 4px 3px;
+      flex: 0 0 auto; width: 64px; height: 104px; padding: 6px 4px 3px;
       display: flex; flex-direction: column; align-items: center; justify-content: flex-start;
       background: #0e1526; border: 1px solid #2d3c5e; border-radius: 9px;
       color: #9fb0d0; cursor: pointer; scroll-snap-align: start;
@@ -250,6 +255,19 @@
     }
     #moduleStrip .tileIcon img { width: 36px; height: 36px; object-fit: contain; }
     #moduleStrip .noneGlyph { font-size: 22px; color: #6f86ad; }
+    #moduleStrip .variantRow {
+      display: flex; align-items: center; justify-content: center; gap: 4px;
+      width: 100%; height: 14px; margin-top: 3px;
+    }
+    #moduleStrip .variantRow.empty { visibility: hidden; }
+    #moduleStrip .variantSquare {
+      width: 12px; height: 12px; padding: 0; flex: 0 0 auto;
+      border-radius: 2px; border: 1px solid rgba(220,230,245,.7); cursor: pointer;
+    }
+    #moduleStrip .variantSquare.dark { border-color: #aeb8c8; }
+    #moduleStrip .variantSquare.selected {
+      outline: 2px solid #4da3ff; outline-offset: 1px;
+    }
     #moduleStrip .tileName {
       display: block; width: 100%; height: 14px; margin-top: 4px;
       font-size: 10px; line-height: 14px; text-align: center;

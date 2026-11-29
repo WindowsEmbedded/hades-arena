@@ -1,5 +1,5 @@
 import { Connection } from './net.js';
-import { Lobby } from './lobby.js';
+import { Lobby, LobbyLoadout } from './lobby.js';
 import { GameScreen, MapInfo } from './game.js';
 
 declare global {
@@ -14,7 +14,7 @@ interface GameStartInfo {
   map: MapInfo;
   your_ship: string | null;  // 观战者为 null
   match_duration: number;
-  players: Array<{ id: number; name: string; weapon: string; color: string }>;
+  players: Array<{ id: number; name: string; weapon: string; weapon_variant?: string; color: string }>;
   spectator?: boolean;
 }
 
@@ -39,9 +39,17 @@ const lobby = new Lobby(document, {
   defaultName: params.get('name') || '玩家1',
   defaultWeapon: params.get('weapon') || 'battery',
   defaultShield: params.get('shield') || 'none',
-  onConnect: (url, name, weapon, shield, modules, drones) => {
+  onConnect: (url: string, name: string, loadout: LobbyLoadout) => {
     openConnection(url, () => {
-      conn!.send({ type: 'join', name, weapon, shield, combat_modules: modules || [], drone_modules: drones || [] });
+      conn!.send({
+        type: 'join', name,
+        weapon: loadout.weapon, weapon_variant: loadout.weaponVariant,
+        shield: loadout.shield, shield_variant: loadout.shieldVariant,
+        combat_modules: loadout.combatModules,
+        combat_module_variants: loadout.combatModuleVariants,
+        drone_modules: loadout.droneModules,
+        drone_module_variants: loadout.droneModuleVariants,
+      });
     });
   },
   onSpectate: (url, name) => {
@@ -50,10 +58,10 @@ const lobby = new Lobby(document, {
     });
   },
   onStart: (count, cerberusLevel) => conn?.send({ type: 'start', player_count: count, cerberus_level: cerberusLevel }),
-  onWeaponChange: (weapon) => conn?.send({ type: 'set_weapon', weapon }),
-  onShieldChange: (shield) => conn?.send({ type: 'set_shield', shield }),
-  onModuleChange: (slot, module) => conn?.send({ type: 'set_module', slot, module }),
-  onDroneChange: (slot, module) => conn?.send({ type: 'set_drone_module', slot, module }),
+  onWeaponChange: (weapon, variant) => conn?.send({ type: 'set_weapon', weapon, variant }),
+  onShieldChange: (shield, variant) => conn?.send({ type: 'set_shield', shield, variant }),
+  onModuleChange: (slot, module, variant) => conn?.send({ type: 'set_module', slot, module, variant }),
+  onDroneChange: (slot, module, variant) => conn?.send({ type: 'set_drone_module', slot, module, variant }),
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 

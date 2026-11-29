@@ -182,13 +182,29 @@ export const CERBERUS_COLOR = '#FEAFCD';
 
 export const WEAPON_KEYS = Object.keys(WEAPONS) as WeaponKey[];
 
-// 大厅模组图标选择项。variant 预留给 2026.1 光物质/暗物质变种。
-export type ModuleVariant = 'base' | 'light' | 'dark';
+// 模组变种：基础模组 + 独立变种效果（基础效果与变种附加效果叠加）。
+export type ModuleVariant = 'none' | 'light' | 'dark';
 export interface LoadoutOption {
   key: string;
   label: string;
   icon: string;
   variant: ModuleVariant;
+}
+// 当前开放变种的基础模组；后续光/暗变种模组在此登记。
+export const MODULE_VARIANTS: Record<string, readonly ('light' | 'dark')[]> = {
+  laser: ['light', 'dark'],
+};
+// 接口占位：基础效果 + 变种附加属性/光环，后续在此注册数值与 aura。
+export const VARIANT_EFFECTS: Record<string, { statAdd?: Record<string, number>; auras?: string[] }> = {};
+export function moduleDisplayName(label: string, variant: ModuleVariant): string {
+  if (variant === 'light') return `光物质·${label}`;
+  if (variant === 'dark') return `暗物质·${label}`;
+  return label;
+}
+export function variantSwatchColor(variant: ModuleVariant, inGame = false): string {
+  if (variant === 'light') return '#ffffff';
+  if (variant === 'dark') return inGame ? '#9aa3b2' : '#000000';
+  return '';
 }
 
 export const COLORS = [

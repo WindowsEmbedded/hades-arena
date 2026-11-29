@@ -34,6 +34,42 @@ CENTER_BELT_MIN_DIST = 105.0
 CENTER_BELT_MAX_DIST = 126.0
 
 HEX_EDGE = 180.0           # hex circumradius (AU): sector diameter 360 = 3 × weapon range 120
+
+# --- 2026.1 module variants -------------------------------------------------
+# Base module key stays unchanged; variant effects are composed on top of the
+# base stats instead of replacing them. Only laser variants are enabled now.
+MODULE_VARIANTS: Dict[str, Dict[str, Set[str]]] = {
+    "weapon": {"laser": {"light", "dark"}},
+    "shield": {},
+    "combat": {},
+    "drone": {},
+}
+# (category, base module, variant) -> {"statAdd": {...}, "auras": [...]}
+# Placeholder interface for future light/dark effects (e.g. dark Omega shield
+# keeps its base shield and additionally registers an enemy-shield aura).
+VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {}
+
+
+def normalize_variant(category: str, base: str, variant: Any) -> str:
+    """Return a valid variant for this base module, else 'none'."""
+    if not base or not isinstance(variant, str):
+        return "none"
+    allowed = MODULE_VARIANTS.get(category, {}).get(base, set())
+    return variant if variant in allowed else "none"
+
+
+def compose_module_stats(base_cfg: Dict[str, Any], category: str, base: str,
+                         variant: str) -> Dict[str, Any]:
+    """Compose base module stats with additive variant stat modifiers.
+
+    Aura/global effects are intentionally handled separately in the update
+    loop; they never replace the base module effect.
+    """
+    cfg = dict(base_cfg)
+    effect = VARIANT_EFFECTS.get((category, base, variant), {})
+    for key, delta in (effect.get("statAdd") or {}).items():
+        cfg[key] = cfg.get(key, 0) + delta
+    return cfg
 HEX_RINGS = 3              # HexGridMaxRadius (center + 3 rings)
 
 WEAPONS: Dict[str, Dict[str, Any]] = {
@@ -485,6 +521,10 @@ class Ship:
     heading: float = 0.0
     speed: float = 0.0
     max_speed: float = 0.0  # per-entity max speed (0 = MAX_SPEED, used by drones)
+    weapon_variant: str = "none"
+    shield_variant: str = "none"
+    combat_module_variants: List[str] = field(default_factory=list)
+    drone_module_variants: List[str] = field(default_factory=list)
     hp: float = SHIP_HP
     max_hp: float = SHIP_HP
     alive: bool = True
@@ -635,10 +675,24 @@ class Game:
                         color=color, x=x, y=y)
             ship.shield = getattr(p, "shield", "none")
             ship.team = getattr(p, "team", p.id)
-            ship.combat_modules = [m for m in getattr(p, "combat_modules", [])
-                                   if m in COMBAT_MODULES][:4]
-            ship.drone_modules = [m for m in getattr(p, "drone_modules", [])
-                                  if m in DRONE_MODULES][:2]
+            ship.weapon_variant = normalize_variant(
+                "weapon", ship.weapon, getattr(p, "weapon_variant", "none"))
+            ship.shield_variant = normalize_variant(
+                "shield", ship.shield, getattr(p, "shield_variant", "none"))
+            raw_combat = list(getattr(p, "combat_modules", []))
+            raw_combat_variants = list(getattr(p, "combat_module_variants", []))
+            pairs = [(m, raw_combat_variants[i] if i < len(raw_combat_variants) else "none")
+                     for i, m in enumerate(raw_combat) if m in COMBAT_MODULES][:4]
+            ship.combat_modules = [m for m, _v in pairs]
+            ship.combat_module_variants = [
+                normalize_variant("combat", m, v) for m, v in pairs]
+            raw_drone = list(getattr(p, "drone_modules", []))
+            raw_drone_variants = list(getattr(p, "drone_module_variants", []))
+            dpairs = [(m, raw_drone_variants[i] if i < len(raw_drone_variants) else "none")
+                      for i, m in enumerate(raw_drone) if m in DRONE_MODULES][:2]
+            ship.drone_modules = [m for m, _v in dpairs]
+            ship.drone_module_variants = [
+                normalize_variant("drone", m, v) for m, v in dpairs]
             ship.shield_phase = "ready"
             ship.shield_ticks = 0
             if ship.shield == "regen":
@@ -1247,8 +1301,12 @@ class Game:
                 return dps
         return ramp[0][1]
 
+    def _weapon_config(self, ship: Ship) -> Dict[str, Any]:
+        return compose_module_stats(
+            WEAPONS[ship.weapon], "weapon", ship.weapon, ship.weapon_variant)
+
     def _laser_dps(self, ship: Ship) -> float:
-        ramp = WEAPONS["laser"]["ramp"]
+        ramp = self._weapon_config(ship)["ramp"]
         for t, dps in reversed(ramp):
             if ship.laser_ramp >= t:
                 return dps
@@ -1281,7 +1339,7 @@ class Game:
         if ship.drone_type == "laser_turret":
             self._combat_drone_laser(ship, dt)
             return
-        w = WEAPONS[ship.weapon]
+        w = self._weapon_config(ship)
         if ship.weapon == "bomber_launcher":
             self._combat_bomber(ship, w)
             return
@@ -1565,7 +1623,7 @@ class Game:
         multi-target extras (ships + missiles), or the missile it intercepts when idle."""
         if ship.weapon not in WEAPONS:
             return []  # support drones carry no weapon
-        w = WEAPONS[ship.weapon]
+        w = self._weapon_config(ship)
         if ship.weapon == "bomber_launcher":
             return [t.id for t in self._players_in_sectors(self._bomber_area(ship))]
         eff_range = w["range"]
@@ -2360,8 +2418,8 @@ class Game:
         for s in alive:
             result.append({
                 "id": s.id, "player_id": s.player_id, "name": s.name,
-                "weapon": s.weapon, "alive": True, "rank": 1,
-                "hp": round(s.hp, 1),
+                "weapon": s.weapon, "weapon_variant": s.weapon_variant,
+                "alive": True, "rank": 1, "hp": round(s.hp, 1),
             })
         dead = sorted(
             (s for s in self.ships.values() if not s.alive and s.player_id != 0),
@@ -2372,7 +2430,8 @@ class Game:
             rank += 1
             result.append({
                 "id": s.id, "player_id": s.player_id, "name": s.name,
-                "weapon": s.weapon, "alive": False, "rank": rank, "hp": 0.0,
+                "weapon": s.weapon, "weapon_variant": s.weapon_variant,
+                "alive": False, "rank": rank, "hp": 0.0,
             })
         return result
 
@@ -2406,12 +2465,14 @@ class Game:
                 "hp": round(s.hp, 1),
                 "max_hp": s.max_hp,
                 "weapon": s.weapon,
+                "weapon_variant": s.weapon_variant,
                 "alive": s.alive,
                 "target_id": s.target_id,
                 "targets": self._current_targets(s),
                 "laser_ramp": round(s.laser_ramp, 2),
                 "fire_ticks": s.fire_ticks,
                 "shield": s.shield,
+                "shield_variant": s.shield_variant,
                 "shield_phase": s.shield_phase,
                 "shield_timer": round(
                     (s.shield_impulse_ticks if s.shield_phase == "impulse"
@@ -2423,6 +2484,7 @@ class Game:
                 "dual_ramps": [round(v, 2) for v in s.dual_ramps],
                 "damage_mult": s.damage_mult,
                 "combat_modules": s.combat_modules,
+                "combat_module_variants": s.combat_module_variants,
                 "emp_ticks": s.emp_ticks,
                 "emp_cd": round(s.emp_cd_ticks * TICK_DT, 1),
                 "fortify_ticks": round(s.fortify_ticks * TICK_DT, 1),
@@ -2460,6 +2522,7 @@ class Game:
                 "drone_type": s.drone_type,
                 "drone_owner": s.drone_owner,
                 "drone_modules": s.drone_modules,
+                "drone_module_variants": s.drone_module_variants,
                 "drone_cds": {k: round(v * TICK_DT, 1) for k, v in s.drone_cds.items()},
                 "drone_lifetime": round(s.drone_lifetime_ticks * TICK_DT, 1),
                 "drone_setup": round(s.drone_setup_ticks * TICK_DT, 1),

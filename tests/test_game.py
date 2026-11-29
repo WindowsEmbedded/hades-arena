@@ -2647,3 +2647,44 @@ class LeapModuleTest(unittest.TestCase):
         for _ in range(round(10.0 / game.TICK_DT) + 5):
             g.update()
         self.assertNotEqual(g.ships["1"].bond_phase, "active")
+
+
+class VariantModuleTest(unittest.TestCase):
+    def test_variant_normalization(self):
+        self.assertEqual(game.normalize_variant("weapon", "laser", "light"), "light")
+        self.assertEqual(game.normalize_variant("weapon", "laser", "dark"), "dark")
+        self.assertEqual(game.normalize_variant("weapon", "laser", "none"), "none")
+        self.assertEqual(game.normalize_variant("weapon", "laser", "bogus"), "none")
+        self.assertEqual(game.normalize_variant("shield", "omega", "dark"), "none")
+        self.assertEqual(game.normalize_variant("combat", "emp", "light"), "none")
+
+    def test_laser_variant_keeps_base_stats_and_snapshot(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="laser", weapon_variant="light",
+                            shield="none", combat_modules=[], drone_modules=[]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (500.0, 0.0)])
+        ship = g.ships["1"]
+        self.assertEqual(ship.weapon, "laser")
+        self.assertEqual(ship.weapon_variant, "light")
+        ship.laser_ramp = 6.0
+        self.assertEqual(g._laser_dps(ship), game.WEAPONS["laser"]["ramp"][-1][1])
+        snap = next(s for s in g.snapshot()["ships"] if s["id"] == "1")
+        self.assertEqual(snap["weapon"], "laser")
+        self.assertEqual(snap["weapon_variant"], "light")
+        self.assertIn("combat_module_variants", snap)
+        self.assertIn("drone_module_variants", snap)
+
+    def test_variant_effects_compose_additively(self):
+        key = ("weapon", "laser", "light")
+        game.VARIANT_EFFECTS[key] = {"statAdd": {"range": 10.0}}
+        try:
+            base = dict(game.WEAPONS["laser"])
+            composed = game.compose_module_stats(base, "weapon", "laser", "light")
+            self.assertEqual(base["range"], 120.0)
+            self.assertEqual(composed["range"], 130.0)
+            self.assertEqual(composed["interval"], base["interval"])
+        finally:
+            game.VARIANT_EFFECTS.pop(key, None)

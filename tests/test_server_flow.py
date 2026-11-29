@@ -212,6 +212,37 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.02)
         self.assertEqual(len(server_main.room.spectators), 0)
 
+    async def test_variant_fields_round_trip(self):
+        ws = await websockets.connect(f"ws://127.0.0.1:{self.port}")
+        self._socks.append(ws)
+        store = self._spawn(ws)
+        await ws.send(json.dumps({
+            "type": "join", "name": "Variant",
+            "weapon": "laser", "weapon_variant": "light",
+            "shield": "omega", "shield_variant": "dark",
+            "combat_modules": ["emp", "", "", ""],
+            "combat_module_variants": ["light", "none", "none", "none"],
+            "drone_modules": ["", ""],
+            "drone_module_variants": ["none", "none"],
+        }))
+        lobby = await self._wait_for(store, "lobby_state",
+                                     lambda m: any(p["name"] == "Variant"
+                                                   for p in m.get("players", [])))
+        me = next(p for p in lobby["players"] if p["name"] == "Variant")
+        self.assertEqual(me["weapon"], "laser")
+        self.assertEqual(me["weapon_variant"], "light")
+        self.assertEqual(me["shield"], "omega")
+        self.assertEqual(me["shield_variant"], "none")   # shield variants not enabled yet
+        self.assertEqual(me["combat_module_variants"][0], "none")
+        await ws.send(json.dumps({"type": "set_weapon", "weapon": "laser", "variant": "dark"}))
+        lobby2 = await self._wait_for(store, "lobby_state",
+                                      lambda m: next((p for p in m.get("players", [])
+                                                      if p["name"] == "Variant"), {})
+                                      .get("weapon_variant") == "dark")
+        me2 = next(p for p in lobby2["players"] if p["name"] == "Variant")
+        self.assertEqual(me2["weapon_variant"], "dark")
+
+
 
 if __name__ == "__main__":
     unittest.main()

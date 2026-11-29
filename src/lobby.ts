@@ -1,7 +1,8 @@
 import {
   WEAPON_KEYS, WEAPONS, SHIELDS, COLORS, COMBAT_MODULES, COMBAT_MODULE_KEYS,
   DRONE_MODULES, DRONE_MODULE_KEYS, MODULE_ICONS, DRONE_MODULE_ICONS,
-  LoadoutOption, WeaponKey,
+  LoadoutOption, ModuleVariant, MODULE_VARIANTS, moduleDisplayName,
+  variantSwatchColor, WeaponKey,
 } from './constants.js';
 
 function $<T extends HTMLElement>(doc: Document, id: string): T {
@@ -16,8 +17,25 @@ interface LobbyState {
   target_count: number;
   cerberus_level?: string;
   host_id: number | null;
-  players: Array<{ id: number; name: string; weapon: string; shield: string; combat_modules?: string[]; drone_modules?: string[]; host: boolean }>;
+  players: Array<{
+    id: number; name: string; weapon: string; weapon_variant?: ModuleVariant;
+    shield: string; shield_variant?: ModuleVariant;
+    combat_modules?: string[]; combat_module_variants?: ModuleVariant[];
+    drone_modules?: string[]; drone_module_variants?: ModuleVariant[];
+    host: boolean;
+  }>;
   spectator_count?: number;
+}
+
+export interface LobbyLoadout {
+  weapon: string;
+  weaponVariant: ModuleVariant;
+  shield: string;
+  shieldVariant: ModuleVariant;
+  combatModules: string[];
+  combatModuleVariants: ModuleVariant[];
+  droneModules: string[];
+  droneModuleVariants: ModuleVariant[];
 }
 
 type SlotKind = 'weapon' | 'shield' | 'combat' | 'drone';
@@ -29,13 +47,13 @@ interface SlotDef {
 }
 
 export class Lobby {
-  private onConnectClick?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
+  private onConnectClick?: (url: string, name: string, loadout: LobbyLoadout) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
-  private onTestWindow?: (weapon: string) => void;
-  private onWeaponChange?: (weapon: string) => void;
-  private onShieldChange?: (shield: string) => void;
-  private onModuleChange?: (slot: number, module: string) => void;
-  private onDroneChange?: (slot: number, module: string) => void;
+  private onTestWindow?: (weapon: string, variant: ModuleVariant) => void;
+  private onWeaponChange?: (weapon: string, variant: ModuleVariant) => void;
+  private onShieldChange?: (shield: string, variant: ModuleVariant) => void;
+  private onModuleChange?: (slot: number, module: string, variant: ModuleVariant) => void;
+  private onDroneChange?: (slot: number, module: string, variant: ModuleVariant) => void;
   private onSpectate?: (url: string, name: string) => void;
 
   private readonly doc: Document;
@@ -68,22 +86,26 @@ export class Lobby {
   ];
   private activeSlot = 0;
   private weaponKey = 'battery';
+  private weaponVariant: ModuleVariant = 'none';
   private shieldKey = 'none';
+  private shieldVariant: ModuleVariant = 'none';
   private combatKeys = ['', '', '', ''];
+  private combatVariants: ModuleVariant[] = ['none', 'none', 'none', 'none'];
   private droneKeys = ['', ''];
+  private droneVariants: ModuleVariant[] = ['none', 'none'];
 
   constructor(doc: Document, opts: {
     autojoin: boolean;
     defaultName: string;
     defaultWeapon: string;
     defaultShield: string;
-    onConnect?: (url: string, name: string, weapon: string, shield: string, modules: string[], drones: string[]) => void;
+    onConnect?: (url: string, name: string, loadout: LobbyLoadout) => void;
     onStart?: (count: number, cerberusLevel: string) => void;
-    onTestWindow?: (weapon: string) => void;
-    onWeaponChange?: (weapon: string) => void;
-    onShieldChange?: (shield: string) => void;
-    onModuleChange?: (slot: number, module: string) => void;
-    onDroneChange?: (slot: number, module: string) => void;
+    onTestWindow?: (weapon: string, variant: ModuleVariant) => void;
+    onWeaponChange?: (weapon: string, variant: ModuleVariant) => void;
+    onShieldChange?: (shield: string, variant: ModuleVariant) => void;
+    onModuleChange?: (slot: number, module: string, variant: ModuleVariant) => void;
+    onDroneChange?: (slot: number, module: string, variant: ModuleVariant) => void;
     onSpectate?: (url: string, name: string) => void;
   }) {
     this.doc = doc;
@@ -143,8 +165,7 @@ export class Lobby {
       const name = this.playerName.value.trim() || '玩家';
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
-      this.onConnectClick?.(url, name, this.weaponKey, this.shieldKey,
-                             this.combatKeys.slice(), this.droneKeys.slice());
+      this.onConnectClick?.(url, name, this.loadout());
     });
 
     this.spectateBtn.addEventListener('click', () => {
@@ -160,7 +181,7 @@ export class Lobby {
     });
 
     this.testWindowBtn.addEventListener('click', () => {
-      this.onTestWindow?.(this.weaponKey);
+      this.onTestWindow?.(this.weaponKey, this.weaponVariant);
     });
 
     this.renderAll();
@@ -169,13 +190,31 @@ export class Lobby {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
       this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(),
-                             this.weaponKey, this.shieldKey,
-                             this.combatKeys.slice(), this.droneKeys.slice());
+                             this.loadout());
     }
   }
 
   setMyId(id: number): void {
     this.myId = id;
+  }
+
+  private loadout(): LobbyLoadout {
+    return {
+      weapon: this.weaponKey,
+      weaponVariant: this.weaponVariant,
+      shield: this.shieldKey,
+      shieldVariant: this.shieldVariant,
+      combatModules: this.combatKeys.slice(),
+      combatModuleVariants: this.combatVariants.slice(),
+      droneModules: this.droneKeys.slice(),
+      droneModuleVariants: this.droneVariants.slice(),
+    };
+  }
+
+  private normalizeVariant(base: string, variant: ModuleVariant | undefined): ModuleVariant {
+    if (!base || !variant) return 'none';
+    return (MODULE_VARIANTS[base] || []).includes(variant as 'light' | 'dark')
+      ? variant : 'none';
   }
 
   private valueForSlot(def: SlotDef): string {
@@ -185,23 +224,37 @@ export class Lobby {
     return this.droneKeys[def.index] || '';
   }
 
-  private setValueForSlot(def: SlotDef, key: string): void {
+  private variantForSlot(def: SlotDef): ModuleVariant {
+    if (def.kind === 'weapon') return this.weaponVariant;
+    if (def.kind === 'shield') return this.shieldVariant;
+    if (def.kind === 'combat') return this.combatVariants[def.index] || 'none';
+    return this.droneVariants[def.index] || 'none';
+  }
+
+  private setValueForSlot(def: SlotDef, key: string, variant: ModuleVariant): void {
+    const normalized = this.normalizeVariant(key, variant);
     if (def.kind === 'weapon') {
       this.weaponKey = key;
+      this.weaponVariant = normalized;
     } else if (def.kind === 'shield') {
       this.shieldKey = key;
+      this.shieldVariant = normalized;
     } else if (def.kind === 'combat') {
       this.combatKeys[def.index] = key;
+      this.combatVariants[def.index] = normalized;
     } else {
       this.droneKeys[def.index] = key;
+      this.droneVariants[def.index] = normalized;
     }
   }
 
   private moduleLabel(def: SlotDef, key: string): string {
-    if (def.kind === 'weapon') return WEAPONS[key as WeaponKey]?.label ?? key;
-    if (def.kind === 'shield') return SHIELDS[key]?.label ?? key;
-    if (def.kind === 'combat') return key ? (COMBAT_MODULES[key]?.label ?? key) : '无';
-    return key ? (DRONE_MODULES[key]?.label ?? key) : '无';
+    let label = key;
+    if (def.kind === 'weapon') label = WEAPONS[key as WeaponKey]?.label ?? key;
+    else if (def.kind === 'shield') label = SHIELDS[key]?.label ?? key;
+    else if (def.kind === 'combat') label = key ? (COMBAT_MODULES[key]?.label ?? key) : '无';
+    else label = key ? (DRONE_MODULES[key]?.label ?? key) : '无';
+    return key ? moduleDisplayName(label, this.variantForSlot(def)) : label;
   }
 
   private moduleIcon(def: SlotDef, key: string): string {
@@ -218,7 +271,7 @@ export class Lobby {
           key,
           label: WEAPONS[key].label,
           icon: MODULE_ICONS[key] ?? '',
-          variant: 'base' as const,
+          variant: 'none' as const,
         }));
     }
     if (def.kind === 'shield') {
@@ -226,27 +279,27 @@ export class Lobby {
         key,
         label: SHIELDS[key]?.label ?? key,
         icon: key === 'none' ? '' : (MODULE_ICONS[key] ?? ''),
-        variant: 'base' as const,
+        variant: 'none' as const,
       }));
     }
     if (def.kind === 'combat') {
       return [
-        { key: '', label: '无', icon: '', variant: 'base' as const },
+        { key: '', label: '无', icon: '', variant: 'none' as const },
         ...COMBAT_MODULE_KEYS.map((key) => ({
           key,
           label: COMBAT_MODULES[key].label,
           icon: MODULE_ICONS[key] ?? '',
-          variant: 'base' as const,
+          variant: 'none' as const,
         })),
       ];
     }
     return [
-      { key: '', label: '无', icon: '', variant: 'base' as const },
+      { key: '', label: '无', icon: '', variant: 'none' as const },
       ...DRONE_MODULE_KEYS.map((key) => ({
         key,
         label: DRONE_MODULES[key].label,
         icon: DRONE_MODULE_ICONS[key] ?? '',
-        variant: 'base' as const,
+        variant: 'none' as const,
       })),
     ];
   }
@@ -257,17 +310,25 @@ export class Lobby {
     return values.some((v, i) => i !== def.index && v === key);
   }
 
-  private chooseActiveOption(key: string): void {
+  private chooseOption(baseKey: string, variant: ModuleVariant): void {
     const def = this.slots[this.activeSlot];
-    const old = this.valueForSlot(def);
-    this.setValueForSlot(def, key);
-    if (old !== key) {
-      if (def.kind === 'weapon') this.onWeaponChange?.(key);
-      else if (def.kind === 'shield') this.onShieldChange?.(key);
-      else if (def.kind === 'combat') this.onModuleChange?.(def.index, key);
-      else this.onDroneChange?.(def.index, key);
+    const oldBase = this.valueForSlot(def);
+    const oldVariant = this.variantForSlot(def);
+    this.setValueForSlot(def, baseKey, variant);
+    const newVariant = this.variantForSlot(def);
+    if (oldBase !== baseKey || oldVariant !== newVariant) {
+      if (def.kind === 'weapon') this.onWeaponChange?.(baseKey, newVariant);
+      else if (def.kind === 'shield') this.onShieldChange?.(baseKey, newVariant);
+      else if (def.kind === 'combat') this.onModuleChange?.(def.index, baseKey, newVariant);
+      else this.onDroneChange?.(def.index, baseKey, newVariant);
     }
     this.renderAll();
+  }
+
+  private chooseVariant(baseKey: string, variant: 'light' | 'dark'): void {
+    const def = this.slots[this.activeSlot];
+    const current = this.valueForSlot(def) === baseKey ? this.variantForSlot(def) : 'none';
+    this.chooseOption(baseKey, current === variant ? 'none' : variant);
   }
 
   private renderSlotBar(): void {
@@ -313,20 +374,21 @@ export class Lobby {
   private renderModuleStrip(): void {
     const def = this.slots[this.activeSlot];
     const current = this.valueForSlot(def);
+    const currentVariant = this.variantForSlot(def);
     this.slotTitle.textContent = `${def.label} · ${this.moduleLabel(def, current)}`;
     this.moduleStrip.replaceChildren();
 
     for (const option of this.optionsForSlot(def)) {
       const selected = option.key === current;
       const disabled = this.usedByOtherSlot(def, option.key) && !selected;
-      const tile = this.doc.createElement('button');
-      tile.type = 'button';
+      const tile = this.doc.createElement('div');
       tile.className = 'loadoutTile' + (selected ? ' selected' : '')
         + (disabled ? ' disabled' : '');
-      tile.disabled = disabled;
+      tile.tabIndex = disabled ? -1 : 0;
+      tile.setAttribute('role', 'button');
+      tile.setAttribute('aria-disabled', String(disabled));
       tile.title = option.label;
       tile.setAttribute('aria-label', `${def.label}：${option.label}`);
-      tile.setAttribute('aria-pressed', String(selected));
 
       const icon = this.doc.createElement('span');
       icon.className = 'tileIcon';
@@ -343,13 +405,51 @@ export class Lobby {
         glyph.textContent = '∅';
         icon.appendChild(glyph);
       }
+
+      const variants = MODULE_VARIANTS[option.key] || [];
+      if (variants.length) {
+        const row = this.doc.createElement('span');
+        row.className = 'variantRow';
+        for (const variant of variants) {
+          const square = this.doc.createElement('button');
+          square.type = 'button';
+          square.className = 'variantSquare ' + variant
+            + (selected && currentVariant === variant ? ' selected' : '');
+          square.title = variant === 'light' ? '光物质变种' : '暗物质变种';
+          square.setAttribute('aria-label', square.title);
+          square.setAttribute('aria-pressed', String(selected && currentVariant === variant));
+          square.style.background = variantSwatchColor(variant, false);
+          square.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            this.chooseVariant(option.key, variant);
+          });
+          row.appendChild(square);
+        }
+        tile.appendChild(row);
+      } else {
+        const spacer = this.doc.createElement('span');
+        spacer.className = 'variantRow empty';
+        tile.appendChild(spacer);
+      }
+
       const name = this.doc.createElement('span');
       name.className = 'tileName';
-      name.textContent = option.label;
+      name.textContent = moduleDisplayName(option.label, selected ? currentVariant : 'none');
 
       tile.appendChild(icon);
       tile.appendChild(name);
-      tile.addEventListener('click', () => this.chooseActiveOption(option.key));
+      // variantRow must sit between icon and name; move it after icon.
+      const row = tile.querySelector('.variantRow');
+      if (row) tile.insertBefore(row, name);
+      if (!disabled) {
+        tile.addEventListener('click', () => this.chooseOption(option.key, 'none'));
+        tile.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter' || ev.key === ' ') {
+            ev.preventDefault();
+            this.chooseOption(option.key, 'none');
+          }
+        });
+      }
       this.moduleStrip.appendChild(tile);
     }
   }
@@ -371,8 +471,13 @@ export class Lobby {
       if (p.weapon) {
         const tag = document.createElement('span');
         tag.className = 'tag' + (p.host ? ' host' : '');
-        const shieldLabel = p.shield && p.shield !== 'none' ? ` · ${SHIELDS[p.shield]?.label ?? p.shield}` : '';
-        tag.textContent = (WEAPONS[p.weapon as keyof typeof WEAPONS]?.label ?? p.weapon) + shieldLabel + (p.host ? ' · 房主' : '');
+        const weaponLabel = moduleDisplayName(
+          WEAPONS[p.weapon as WeaponKey]?.label ?? p.weapon,
+          p.weapon_variant ?? 'none');
+        const shieldLabel = p.shield && p.shield !== 'none'
+          ? ` · ${moduleDisplayName(SHIELDS[p.shield]?.label ?? p.shield,
+                                    p.shield_variant ?? 'none')}` : '';
+        tag.textContent = weaponLabel + shieldLabel + (p.host ? ' · 房主' : '');
         li.appendChild(tag);
       }
       this.playerList.appendChild(li);
@@ -386,15 +491,21 @@ export class Lobby {
     const me = state.players.find((p) => p.id === this.myId);
     if (me) {
       if (me.weapon && WEAPONS[me.weapon as WeaponKey]) this.weaponKey = me.weapon;
+      this.weaponVariant = this.normalizeVariant(this.weaponKey, me.weapon_variant);
       if (me.shield && SHIELDS[me.shield]) this.shieldKey = me.shield;
+      this.shieldVariant = this.normalizeVariant(this.shieldKey, me.shield_variant);
       this.combatKeys = [0, 1, 2, 3].map((i) => {
         const key = me.combat_modules?.[i] || '';
         return key && COMBAT_MODULES[key] ? key : '';
       });
+      this.combatVariants = this.combatKeys.map((key, i) =>
+        this.normalizeVariant(key, me.combat_module_variants?.[i]));
       this.droneKeys = [0, 1].map((i) => {
         const key = me.drone_modules?.[i] || '';
         return key && DRONE_MODULES[key] ? key : '';
       });
+      this.droneVariants = this.droneKeys.map((key, i) =>
+        this.normalizeVariant(key, me.drone_module_variants?.[i]));
       this.renderAll();
     }
 
