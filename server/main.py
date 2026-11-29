@@ -17,6 +17,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Response
 
 import game
+from player_ai import AIController
 
 PORT = int(os.environ.get("PORT", "8765"))
 SPECTATOR_LIMIT = 20  # 观战人数上限
@@ -74,12 +75,24 @@ class Player:
         self.drone_modules: list = ["", ""]  # 2 drone module slots
         self.drone_module_variants: list = ["none", "none"]
         self.spectator = False  # 观战者：不占玩家名额、无 ship_id
+        self.is_ai = False
 
 
 class Room:
     def __init__(self) -> None:
         self.players: Dict[Any, Player] = {}
         self.spectators: Dict[Any, Player] = {}  # 观战者连接（满员开局后加入）
+        self.ai_players: list[Player] = []
+        self.ai_controllers: list[AIController] = []
+        self.ai_count = 0
+        self.ai_template: Dict[str, Any] = {
+            "weapon": "battery", "weapon_variant": "none",
+            "shield": "none", "shield_variant": "none",
+            "combat_modules": ["", "", "", ""],
+            "combat_module_variants": ["none", "none", "none", "none"],
+            "drone_modules": ["", ""],
+            "drone_module_variants": ["none", "none"],
+        }
         self.next_pid = 1
         self.target_count = 5
         self.cerberus_level = "off"
@@ -109,6 +122,93 @@ def _normalize_drone(module: Any) -> str:
     return module if module in game.DRONE_MODULE_KEYS else ""
 
 
+def _normalize_loadout(data: Dict[str, Any]) -> Dict[str, Any]:
+    """Normalize a complete human/AI loadout payload."""
+    weapon = _normalize_weapon(data.get("weapon"))
+    shield = _normalize_shield(data.get("shield"))
+    raw_modules = list(data.get("combat_modules") or [])
+    raw_variants = list(data.get("combat_module_variants") or [])
+    combat_pairs = [
+        (m, raw_variants[i] if i < len(raw_variants) else "none")
+        for i, m in enumerate(raw_modules) if m in game.COMBAT_MODULE_KEYS
+    ][:4]
+    combat_pairs += [("", "none")] * (4 - len(combat_pairs))
+    seen_combat = set()
+    unique_combat = []
+    for module, variant in combat_pairs:
+        if module and module in seen_combat:
+            module, variant = "", "none"
+        if module:
+            seen_combat.add(module)
+        unique_combat.append((module, variant))
+    combat_pairs = unique_combat
+    raw_drones = list(data.get("drone_modules") or [])
+    raw_drone_variants = list(data.get("drone_module_variants") or [])
+    drone_pairs = [
+        (m, raw_drone_variants[i] if i < len(raw_drone_variants) else "none")
+        for i, m in enumerate(raw_drones) if m in game.DRONE_MODULE_KEYS
+    ][:2]
+    drone_pairs += [("", "none")] * (2 - len(drone_pairs))
+    seen_drones = set()
+    unique_drones = []
+    for module, variant in drone_pairs:
+        if module and module in seen_drones:
+            module, variant = "", "none"
+        if module:
+            seen_drones.add(module)
+        unique_drones.append((module, variant))
+    drone_pairs = unique_drones
+    return {
+        "weapon": weapon,
+        "weapon_variant": game.normalize_variant(
+            "weapon", weapon, data.get("weapon_variant")),
+        "shield": shield,
+        "shield_variant": game.normalize_variant(
+            "shield", shield, data.get("shield_variant")),
+        "combat_modules": [m for m, _v in combat_pairs],
+        "combat_module_variants": [
+            game.normalize_variant("combat", m, v) for m, v in combat_pairs],
+        "drone_modules": [m for m, _v in drone_pairs],
+        "drone_module_variants": [
+            game.normalize_variant("drone", m, v) for m, v in drone_pairs],
+    }
+
+
+def _apply_loadout(player: Player, loadout: Dict[str, Any]) -> None:
+    player.weapon = loadout["weapon"]
+    player.weapon_variant = loadout["weapon_variant"]
+    player.shield = loadout["shield"]
+    player.shield_variant = loadout["shield_variant"]
+    player.combat_modules = list(loadout["combat_modules"])
+    player.combat_module_variants = list(loadout["combat_module_variants"])
+    player.drone_modules = list(loadout["drone_modules"])
+    player.drone_module_variants = list(loadout["drone_module_variants"])
+
+
+def _all_players() -> list[Player]:
+    return [*room.players.values(), *room.ai_players]
+
+
+def _ai_difficulty() -> str:
+    return "high" if room.cerberus_level == "off" else room.cerberus_level
+
+
+def _sync_ai_players() -> None:
+    """Resize persistent lobby AI records and apply the shared template."""
+    max_ai = max(0, room.target_count - len(room.players))
+    room.ai_count = max(0, min(room.ai_count, max_ai))
+    while len(room.ai_players) > room.ai_count:
+        room.ai_players.pop()
+    while len(room.ai_players) < room.ai_count:
+        index = len(room.ai_players) + 1
+        ai = Player(room.next_pid, f"AI {index}", "battery", None)
+        ai.is_ai = True
+        room.next_pid += 1
+        room.ai_players.append(ai)
+    for ai in room.ai_players:
+        _apply_loadout(ai, room.ai_template)
+
+
 async def _send(ws, obj: Dict[str, Any]) -> None:
     await ws.send(json.dumps(obj, ensure_ascii=False))
 
@@ -132,6 +232,9 @@ def lobby_payload() -> Dict[str, Any]:
         "status": room.status,
         "target_count": room.target_count,
         "cerberus_level": room.cerberus_level,
+        "ai_count": room.ai_count,
+        "ai_template": room.ai_template,
+        "ai_difficulty": _ai_difficulty(),
         "host_id": host_player.id if host_player is not None else None,
         "spectator_count": len(room.spectators),
         "players": [
@@ -147,8 +250,9 @@ def lobby_payload() -> Dict[str, Any]:
                 "drone_modules": p.drone_modules,
                 "drone_module_variants": p.drone_module_variants,
                 "host": p.host,
+                "is_ai": p.is_ai,
             }
-            for p in room.players.values()
+            for p in _all_players()
         ],
     }
 
@@ -187,11 +291,16 @@ async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) 
 
 
 def start_game() -> None:
-    players = list(room.players.values())
+    _sync_ai_players()
+    players = _all_players()
     room.game = game.Game(players, cerberus_level=room.cerberus_level)
     for p in players:
         p.ship_id = str(p.id)
         p.host = (p.ws == room.host_ws)
+    room.ai_controllers = [
+        AIController(room.game, ai.ship_id, _ai_difficulty())
+        for ai in room.ai_players if ai.ship_id
+    ]
     room.status = "playing"
     room.loop_task = asyncio.create_task(game_loop())
 
@@ -262,6 +371,8 @@ async def game_loop() -> None:
                         pass
                 elif msg.get("type") == "cancel_leap" and player.ship_id:
                     g.cancel_leap(player.ship_id)
+            for controller in room.ai_controllers:
+                controller.step()
             g.update(game.TICK_DT)
             await broadcast({"type": "state", **g.snapshot()})
             if not room.players and not room.spectators:
@@ -276,9 +387,13 @@ async def game_loop() -> None:
         # 连接断开时由 on_disconnect 清理。
         for p in room.players.values():
             p.ship_id = None
+        for ai in room.ai_players:
+            ai.ship_id = None
+        room.ai_controllers = []
         room.status = "lobby"
         room.target_count = 5
         room.cerberus_level = "off"
+        _sync_ai_players()
         await broadcast_lobby()
 
 
@@ -313,8 +428,12 @@ async def handler(ws) -> None:
                 continue
             mtype = msg.get("type")
             if mtype == "join":
+                if (room.status == "waiting"
+                        and len(_all_players()) >= room.target_count):
+                    await _send(ws, {"type": "error", "message": "房间已满"})
+                    continue
                 if room.status == "playing":
-                    full = len(room.players) >= room.target_count
+                    full = len(_all_players()) >= room.target_count
                     if msg.get("spectate") and full:
                         # 满员且开局：接受观战连接
                         if len(room.spectators) >= SPECTATOR_LIMIT:
@@ -345,41 +464,19 @@ async def handler(ws) -> None:
                     _normalize_weapon(msg.get("weapon")),
                     ws,
                 )
-                player.weapon_variant = game.normalize_variant(
-                    "weapon", player.weapon, msg.get("weapon_variant"))
-                player.shield = _normalize_shield(msg.get("shield"))
-                player.shield_variant = game.normalize_variant(
-                    "shield", player.shield, msg.get("shield_variant"))
-                raw_modules = list(msg.get("combat_modules") or [])
-                raw_module_variants = list(msg.get("combat_module_variants") or [])
-                combat_pairs = [
-                    (m, raw_module_variants[i] if i < len(raw_module_variants) else "none")
-                    for i, m in enumerate(raw_modules) if m in game.COMBAT_MODULE_KEYS
-                ][:4]
-                combat_pairs += [("", "none")] * (4 - len(combat_pairs))
-                player.combat_modules = [m for m, _v in combat_pairs]
-                player.combat_module_variants = [
-                    game.normalize_variant("combat", m, v) for m, v in combat_pairs]
-                raw_drones = list(msg.get("drone_modules") or [])
-                raw_drone_variants = list(msg.get("drone_module_variants") or [])
-                drone_pairs = [
-                    (m, raw_drone_variants[i] if i < len(raw_drone_variants) else "none")
-                    for i, m in enumerate(raw_drones) if m in game.DRONE_MODULE_KEYS
-                ][:2]
-                drone_pairs += [("", "none")] * (2 - len(drone_pairs))
-                player.drone_modules = [m for m, _v in drone_pairs]
-                player.drone_module_variants = [
-                    game.normalize_variant("drone", m, v) for m, v in drone_pairs]
+                _apply_loadout(player, _normalize_loadout(msg))
                 room.next_pid += 1
                 room.players[ws] = player
                 if room.host_ws is None:
                     room.host_ws = ws
                     player.host = True
+                if room.status != "playing":
+                    _sync_ai_players()
                 await _send(ws, {"type": "welcome",
                                  "player_id": player.id,
                                  "is_host": player.host})
                 await broadcast_lobby()
-                if room.status == "waiting" and len(room.players) >= room.target_count:
+                if room.status == "waiting" and len(_all_players()) >= room.target_count:
                     start_game()
             elif mtype == "start":
                 player = room.players.get(ws)
@@ -390,9 +487,41 @@ async def handler(ws) -> None:
                         room.target_count = 5
                     level = str(msg.get("cerberus_level", "off"))
                     room.cerberus_level = level if level in game.CERBERUS_LEVELS else "off"
+                    _sync_ai_players()
                     room.status = "waiting"
-                    if len(room.players) >= room.target_count:
+                    if len(_all_players()) >= room.target_count:
                         start_game()
+                    await broadcast_lobby()
+            elif mtype == "set_room_settings":
+                player = room.players.get(ws)
+                if player is not None and player.host and room.status != "playing":
+                    try:
+                        room.target_count = max(2, min(8, int(msg.get("player_count", 5))))
+                    except (TypeError, ValueError):
+                        room.target_count = 5
+                    level = str(msg.get("cerberus_level", "off"))
+                    room.cerberus_level = level if level in game.CERBERUS_LEVELS else "off"
+                    _sync_ai_players()
+                    if room.status == "waiting" and len(_all_players()) >= room.target_count:
+                        start_game()
+                    await broadcast_lobby()
+            elif mtype == "set_ai_count":
+                player = room.players.get(ws)
+                if player is not None and player.host and room.status != "playing":
+                    try:
+                        requested = int(msg.get("count", 0))
+                    except (TypeError, ValueError):
+                        requested = 0
+                    room.ai_count = max(0, min(7, requested))
+                    _sync_ai_players()
+                    if room.status == "waiting" and len(_all_players()) >= room.target_count:
+                        start_game()
+                    await broadcast_lobby()
+            elif mtype == "set_ai_template":
+                player = room.players.get(ws)
+                if player is not None and player.host and room.status != "playing":
+                    room.ai_template = _normalize_loadout(msg)
+                    _sync_ai_players()
                     await broadcast_lobby()
             elif mtype == "set_weapon":
                 player = room.players.get(ws)

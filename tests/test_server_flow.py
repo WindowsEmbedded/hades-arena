@@ -20,6 +20,10 @@ def _reset_room() -> None:
     rm = server_main.room
     rm.players = {}
     rm.spectators = {}
+    rm.ai_players = []
+    rm.ai_controllers = []
+    rm.ai_count = 0
+    rm.ai_template = server_main._normalize_loadout({})
     rm.next_pid = 1
     rm.target_count = 5
     rm.cerberus_level = "off"
@@ -162,6 +166,41 @@ class SpectatorFlowTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(snap["weapon_variant"], "dark")
         self.assertGreater(snap["weapon_effect_ticks"], 0)
         self.assertGreater(snap["weapon_effect_cd"], 0)
+
+    async def test_ai_count_template_and_start_with_ai(self):
+        p1, s1 = await self._join("Host")
+        await self._wait_for(s1, "welcome")
+        await p1.send(json.dumps({
+            "type": "set_room_settings", "player_count": 2, "cerberus_level": "high",
+        }))
+        await self._wait_for(s1, "lobby_state", lambda m: m.get("target_count") == 2)
+        await p1.send(json.dumps({"type": "set_ai_count", "count": 1}))
+        lobby = await self._wait_for(
+            s1, "lobby_state", lambda m: m.get("ai_count") == 1)
+        self.assertEqual(len(lobby["players"]), 2)
+        self.assertTrue(any(p.get("is_ai") for p in lobby["players"]))
+        await p1.send(json.dumps({
+            "type": "set_ai_template", "weapon": "laser", "weapon_variant": "dark",
+            "shield": "omega", "shield_variant": "light",
+            "combat_modules": ["emp", "", "", ""],
+            "combat_module_variants": ["none", "none", "none", "none"],
+            "drone_modules": ["repair", ""],
+            "drone_module_variants": ["none", "none"],
+        }))
+        updated = await self._wait_for(
+            s1, "lobby_state",
+            lambda m: m.get("ai_template", {}).get("weapon") == "laser",
+        )
+        ai_record = next(p for p in updated["players"] if p.get("is_ai"))
+        self.assertEqual(ai_record["shield"], "omega")
+        self.assertEqual(ai_record["shield_variant"], "light")
+        await p1.send(json.dumps({
+            "type": "start", "player_count": 2, "cerberus_level": "high",
+        }))
+        start = await self._wait_for(s1, "game_start")
+        self.assertEqual(len(start["players"]), 2)
+        state = await self._wait_for(s1, "state")
+        self.assertEqual(len([s for s in state["ships"] if s["player_id"] != 0]), 2)
 
     async def test_set_delta_waypoint_message_updates_missile(self):
         (p1, _p2), (s1, _s2) = await self._start_full_game(count=2)

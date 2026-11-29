@@ -16,6 +16,9 @@ interface LobbyState {
   status: string;
   target_count: number;
   cerberus_level?: string;
+  ai_count?: number;
+  ai_difficulty?: string;
+  ai_template?: Partial<LobbyLoadout>;
   host_id: number | null;
   players: Array<{
     id: number; name: string; weapon: string; weapon_variant?: ModuleVariant;
@@ -23,6 +26,7 @@ interface LobbyState {
     combat_modules?: string[]; combat_module_variants?: ModuleVariant[];
     drone_modules?: string[]; drone_module_variants?: ModuleVariant[];
     host: boolean;
+    is_ai?: boolean;
   }>;
   spectator_count?: number;
 }
@@ -49,6 +53,9 @@ interface SlotDef {
 export class Lobby {
   private onConnectClick?: (url: string, name: string, loadout: LobbyLoadout) => void;
   private onStart?: (count: number, cerberusLevel: string) => void;
+  private onRoomSettings?: (count: number, cerberusLevel: string) => void;
+  private onAiCount?: (count: number) => void;
+  private onAiTemplateChange?: (template: LobbyLoadout) => void;
   private onTestWindow?: (weapon: string, variant: ModuleVariant) => void;
   private onWeaponChange?: (weapon: string, variant: ModuleVariant) => void;
   private onShieldChange?: (shield: string, variant: ModuleVariant) => void;
@@ -69,6 +76,9 @@ export class Lobby {
   private hostControls: HTMLDivElement;
   private targetCount: HTMLSelectElement;
   private cerberusLevel: HTMLSelectElement;
+  private aiCount: HTMLSelectElement;
+  private aiTemplateBtn: HTMLButtonElement;
+  private aiInfo: HTMLDivElement;
   private startBtn: HTMLButtonElement;
   private playerList: HTMLUListElement;
   private testWindowBtn: HTMLButtonElement;
@@ -93,6 +103,15 @@ export class Lobby {
   private combatVariants: ModuleVariant[] = ['none', 'none', 'none', 'none'];
   private droneKeys = ['', ''];
   private droneVariants: ModuleVariant[] = ['none', 'none'];
+  private editingAI = false;
+  private aiWeaponKey = 'battery';
+  private aiWeaponVariant: ModuleVariant = 'none';
+  private aiShieldKey = 'none';
+  private aiShieldVariant: ModuleVariant = 'none';
+  private aiCombatKeys = ['', '', '', ''];
+  private aiCombatVariants: ModuleVariant[] = ['none', 'none', 'none', 'none'];
+  private aiDroneKeys = ['', ''];
+  private aiDroneVariants: ModuleVariant[] = ['none', 'none'];
 
   constructor(doc: Document, opts: {
     autojoin: boolean;
@@ -101,6 +120,9 @@ export class Lobby {
     defaultShield: string;
     onConnect?: (url: string, name: string, loadout: LobbyLoadout) => void;
     onStart?: (count: number, cerberusLevel: string) => void;
+    onRoomSettings?: (count: number, cerberusLevel: string) => void;
+    onAiCount?: (count: number) => void;
+    onAiTemplateChange?: (template: LobbyLoadout) => void;
     onTestWindow?: (weapon: string, variant: ModuleVariant) => void;
     onWeaponChange?: (weapon: string, variant: ModuleVariant) => void;
     onShieldChange?: (shield: string, variant: ModuleVariant) => void;
@@ -121,11 +143,17 @@ export class Lobby {
     this.hostControls = $(doc, 'hostControls');
     this.targetCount = $(doc, 'targetCount');
     this.cerberusLevel = $(doc, 'cerberusLevel');
+    this.aiCount = $(doc, 'aiCount');
+    this.aiTemplateBtn = $(doc, 'aiTemplateBtn');
+    this.aiInfo = $(doc, 'aiInfo');
     this.startBtn = $(doc, 'startBtn');
     this.playerList = $(doc, 'playerList');
     this.testWindowBtn = $(doc, 'testWindowBtn');
     this.onConnectClick = opts.onConnect;
     this.onStart = opts.onStart;
+    this.onRoomSettings = opts.onRoomSettings;
+    this.onAiCount = opts.onAiCount;
+    this.onAiTemplateChange = opts.onAiTemplateChange;
     this.onTestWindow = opts.onTestWindow;
     this.onWeaponChange = opts.onWeaponChange;
     this.onShieldChange = opts.onShieldChange;
@@ -179,6 +207,20 @@ export class Lobby {
     this.startBtn.addEventListener('click', () => {
       this.onStart?.(Number(this.targetCount.value), this.cerberusLevel.value);
     });
+    this.targetCount.addEventListener('change', () => {
+      this.onRoomSettings?.(Number(this.targetCount.value), this.cerberusLevel.value);
+    });
+    this.cerberusLevel.addEventListener('change', () => {
+      this.onRoomSettings?.(Number(this.targetCount.value), this.cerberusLevel.value);
+    });
+    this.aiCount.addEventListener('change', () => {
+      this.onAiCount?.(Number(this.aiCount.value));
+    });
+    this.aiTemplateBtn.addEventListener('click', () => {
+      this.editingAI = !this.editingAI;
+      this.renderAll();
+      this.updateLoadoutMode();
+    });
 
     this.testWindowBtn.addEventListener('click', () => {
       this.onTestWindow?.(this.weaponKey, this.weaponVariant);
@@ -211,6 +253,19 @@ export class Lobby {
     };
   }
 
+  private aiLoadout(): LobbyLoadout {
+    return {
+      weapon: this.aiWeaponKey,
+      weaponVariant: this.aiWeaponVariant,
+      shield: this.aiShieldKey,
+      shieldVariant: this.aiShieldVariant,
+      combatModules: this.aiCombatKeys.slice(),
+      combatModuleVariants: this.aiCombatVariants.slice(),
+      droneModules: this.aiDroneKeys.slice(),
+      droneModuleVariants: this.aiDroneVariants.slice(),
+    };
+  }
+
   private normalizeVariant(base: string, variant: ModuleVariant | undefined): ModuleVariant {
     if (!base || !variant) return 'none';
     return (MODULE_VARIANTS[base] || []).includes(variant as 'light' | 'dark')
@@ -218,33 +273,57 @@ export class Lobby {
   }
 
   private valueForSlot(def: SlotDef): string {
-    if (def.kind === 'weapon') return this.weaponKey;
-    if (def.kind === 'shield') return this.shieldKey;
-    if (def.kind === 'combat') return this.combatKeys[def.index] || '';
-    return this.droneKeys[def.index] || '';
+    if (def.kind === 'weapon') return this.editingAI ? this.aiWeaponKey : this.weaponKey;
+    if (def.kind === 'shield') return this.editingAI ? this.aiShieldKey : this.shieldKey;
+    if (def.kind === 'combat') {
+      return (this.editingAI ? this.aiCombatKeys : this.combatKeys)[def.index] || '';
+    }
+    return (this.editingAI ? this.aiDroneKeys : this.droneKeys)[def.index] || '';
   }
 
   private variantForSlot(def: SlotDef): ModuleVariant {
-    if (def.kind === 'weapon') return this.weaponVariant;
-    if (def.kind === 'shield') return this.shieldVariant;
-    if (def.kind === 'combat') return this.combatVariants[def.index] || 'none';
-    return this.droneVariants[def.index] || 'none';
+    if (def.kind === 'weapon') return this.editingAI ? this.aiWeaponVariant : this.weaponVariant;
+    if (def.kind === 'shield') return this.editingAI ? this.aiShieldVariant : this.shieldVariant;
+    if (def.kind === 'combat') {
+      return (this.editingAI ? this.aiCombatVariants : this.combatVariants)[def.index] || 'none';
+    }
+    return (this.editingAI ? this.aiDroneVariants : this.droneVariants)[def.index] || 'none';
   }
 
   private setValueForSlot(def: SlotDef, key: string, variant: ModuleVariant): void {
     const normalized = this.normalizeVariant(key, variant);
     if (def.kind === 'weapon') {
-      this.weaponKey = key;
-      this.weaponVariant = normalized;
+      if (this.editingAI) {
+        this.aiWeaponKey = key;
+        this.aiWeaponVariant = normalized;
+      } else {
+        this.weaponKey = key;
+        this.weaponVariant = normalized;
+      }
     } else if (def.kind === 'shield') {
-      this.shieldKey = key;
-      this.shieldVariant = normalized;
+      if (this.editingAI) {
+        this.aiShieldKey = key;
+        this.aiShieldVariant = normalized;
+      } else {
+        this.shieldKey = key;
+        this.shieldVariant = normalized;
+      }
     } else if (def.kind === 'combat') {
-      this.combatKeys[def.index] = key;
-      this.combatVariants[def.index] = normalized;
+      if (this.editingAI) {
+        this.aiCombatKeys[def.index] = key;
+        this.aiCombatVariants[def.index] = normalized;
+      } else {
+        this.combatKeys[def.index] = key;
+        this.combatVariants[def.index] = normalized;
+      }
     } else {
-      this.droneKeys[def.index] = key;
-      this.droneVariants[def.index] = normalized;
+      if (this.editingAI) {
+        this.aiDroneKeys[def.index] = key;
+        this.aiDroneVariants[def.index] = normalized;
+      } else {
+        this.droneKeys[def.index] = key;
+        this.droneVariants[def.index] = normalized;
+      }
     }
   }
 
@@ -317,7 +396,9 @@ export class Lobby {
     this.setValueForSlot(def, baseKey, variant);
     const newVariant = this.variantForSlot(def);
     if (oldBase !== baseKey || oldVariant !== newVariant) {
-      if (def.kind === 'weapon') this.onWeaponChange?.(baseKey, newVariant);
+      if (this.editingAI) {
+        this.onAiTemplateChange?.(this.aiLoadout());
+      } else if (def.kind === 'weapon') this.onWeaponChange?.(baseKey, newVariant);
       else if (def.kind === 'shield') this.onShieldChange?.(baseKey, newVariant);
       else if (def.kind === 'combat') this.onModuleChange?.(def.index, baseKey, newVariant);
       else this.onDroneChange?.(def.index, baseKey, newVariant);
@@ -375,7 +456,7 @@ export class Lobby {
     const def = this.slots[this.activeSlot];
     const current = this.valueForSlot(def);
     const currentVariant = this.variantForSlot(def);
-    this.slotTitle.textContent = `${def.label} · ${this.moduleLabel(def, current)}`;
+    this.slotTitle.textContent = `${this.editingAI ? 'AI 模板 · ' : ''}${def.label} · ${this.moduleLabel(def, current)}`;
     this.moduleStrip.replaceChildren();
 
     for (const option of this.optionsForSlot(def)) {
@@ -457,6 +538,31 @@ export class Lobby {
   private renderAll(): void {
     this.renderSlotBar();
     this.renderModuleStrip();
+    this.updateLoadoutMode();
+  }
+
+  private updateLoadoutMode(): void {
+    this.aiTemplateBtn.textContent = this.editingAI ? '返回我的模组' : '编辑 AI 共享模组';
+    this.aiTemplateBtn.classList.toggle('active', this.editingAI);
+  }
+
+  private renderAiControls(state: LobbyState, isHost: boolean): void {
+    const humanCount = state.players.filter((p) => !p.is_ai).length;
+    const maxAi = Math.max(0, state.target_count - humanCount);
+    this.aiCount.replaceChildren();
+    for (let n = 0; n <= maxAi; n++) {
+      const opt = document.createElement('option');
+      opt.value = String(n);
+      opt.textContent = String(n);
+      this.aiCount.appendChild(opt);
+    }
+    this.aiCount.value = String(Math.min(maxAi, state.ai_count ?? 0));
+    this.aiCount.disabled = !isHost;
+    const labels: Record<string, string> = {
+      very_low: '很低', low: '低', mid: '中', high: '高',
+    };
+    const difficulty = state.ai_difficulty || (state.cerberus_level === 'off' ? 'high' : state.cerberus_level) || 'high';
+    this.aiInfo.textContent = `AI 难度：${labels[difficulty] || difficulty}（随冥犬设置变化）`;
   }
 
   render(state: LobbyState): void {
@@ -487,6 +593,22 @@ export class Lobby {
     this.hostControls.style.display = state.status === 'playing' ? 'none'
       : isHost ? 'block' : 'none';
     this.targetCount.value = String(state.target_count);
+    this.renderAiControls(state, isHost);
+
+    const aiTemplate = state.ai_template;
+    if (aiTemplate) {
+      this.aiWeaponKey = aiTemplate.weapon || 'battery';
+      this.aiWeaponVariant = this.normalizeVariant(this.aiWeaponKey, aiTemplate.weaponVariant);
+      this.aiShieldKey = aiTemplate.shield || 'none';
+      this.aiShieldVariant = this.normalizeVariant(this.aiShieldKey, aiTemplate.shieldVariant);
+      this.aiCombatKeys = [0, 1, 2, 3].map((i) => aiTemplate.combatModules?.[i] || '');
+      this.aiCombatVariants = this.aiCombatKeys.map((key, i) =>
+        this.normalizeVariant(key, aiTemplate.combatModuleVariants?.[i]));
+      this.aiDroneKeys = [0, 1].map((i) => aiTemplate.droneModules?.[i] || '');
+      this.aiDroneVariants = this.aiDroneKeys.map((key, i) =>
+        this.normalizeVariant(key, aiTemplate.droneModuleVariants?.[i]));
+    }
+    if (!isHost) this.editingAI = false;
 
     const me = state.players.find((p) => p.id === this.myId);
     if (me) {

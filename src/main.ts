@@ -58,6 +58,19 @@ const lobby = new Lobby(document, {
     });
   },
   onStart: (count, cerberusLevel) => conn?.send({ type: 'start', player_count: count, cerberus_level: cerberusLevel }),
+  onRoomSettings: (count, cerberusLevel) => conn?.send({
+    type: 'set_room_settings', player_count: count, cerberus_level: cerberusLevel,
+  }),
+  onAiCount: (count) => conn?.send({ type: 'set_ai_count', count }),
+  onAiTemplateChange: (template) => conn?.send({
+    type: 'set_ai_template',
+    weapon: template.weapon, weapon_variant: template.weaponVariant,
+    shield: template.shield, shield_variant: template.shieldVariant,
+    combat_modules: template.combatModules,
+    combat_module_variants: template.combatModuleVariants,
+    drone_modules: template.droneModules,
+    drone_module_variants: template.droneModuleVariants,
+  }),
   onWeaponChange: (weapon, variant) => conn?.send({ type: 'set_weapon', weapon, variant }),
   onShieldChange: (shield, variant) => conn?.send({ type: 'set_shield', shield, variant }),
   onModuleChange: (slot, module, variant) => conn?.send({ type: 'set_module', slot, module, variant }),
