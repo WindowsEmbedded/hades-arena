@@ -1,5 +1,6 @@
 const { app, BrowserWindow, ipcMain, Menu } = require('electron');
 const path = require('path');
+const { registerUpdateHandlers } = require('./update-manager');
 
 let testCounter = 1;
 
@@ -20,6 +21,7 @@ function createWindow(query = {}) {
 
 app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // no menu bar: Alt must reach the game page
+  registerUpdateHandlers();
   createWindow();
 });
 

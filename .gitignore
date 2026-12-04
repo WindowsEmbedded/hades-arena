@@ -7,5 +7,6 @@ dist/
 HadesSpace/
 tmp/
 build/
-android/
+/android/
+src/generated/build-version.ts
 img/icon-*.png

@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // Run the project's Android, Linux, and Windows builds inside one Docker image.
-// Usage: npm run docker:build -- <android|linux|windows|all>
+// Usage: npm run docker:build -- <android|android-release|linux|windows|all>
 //        npm run docker:build -- all --dry-run
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
@@ -14,13 +14,14 @@ const dryRun = process.argv.includes('--dry-run');
 
 const commands = {
   android: 'npm run dist:android',
+  'android-release': 'npm run dist:android:release',
   linux: 'npm run dist:linux && npm run dist:server',
   windows: 'npm run dist:win && npm run dist:server:win',
   all: 'npm run dist:all',
 };
 
 if (!commands[target]) {
-  console.error('用法: npm run docker:build -- <android|linux|windows|all> [--dry-run]');
+  console.error('用法: npm run docker:build -- <android|android-release|linux|windows|all> [--dry-run]');
   process.exit(1);
 }
 
@@ -55,6 +56,32 @@ const cacheDirs = [
 for (const name of cacheDirs) mkdirSync(join(cacheRoot, name), { recursive: true });
 
 const uid = typeof process.getuid === 'function' ? process.getuid() : 1000;
+
+const releaseSigningEnv = [];
+if (target === 'android-release') {
+  const signingNames = [
+    'HADES_ANDROID_KEYSTORE_PASSWORD',
+    'HADES_ANDROID_KEY_ALIAS',
+    'HADES_ANDROID_KEY_PASSWORD',
+  ];
+  for (const name of signingNames) {
+    if (process.env[name]) releaseSigningEnv.push('--env', name);
+  }
+  const keystore = process.env.HADES_ANDROID_KEYSTORE;
+  if (keystore) {
+    const hostPath = resolve(root, keystore);
+    const relativeKeystore = relative(root, hostPath);
+    if (relativeKeystore.startsWith('..') || isAbsolute(relativeKeystore)) {
+      console.error('HADES_ANDROID_KEYSTORE 必须位于项目目录中，才能挂载进 Docker。');
+      process.exit(1);
+    }
+    releaseSigningEnv.push(
+      '--env',
+      `HADES_ANDROID_KEYSTORE=/workspace/${relativeKeystore.replaceAll('\\', '/')}`,
+    );
+  }
+}
+
 const gid = typeof process.getgid === 'function' ? process.getgid() : 1000;
 const dockerArgs = [
   'run', '--rm', '--init',
@@ -71,6 +98,7 @@ const dockerArgs = [
   '--env', 'WINEDEBUG=-all',
   '--env', 'WINEDLLOVERRIDES=mscoree,mshtml=',
   '--env', 'CSC_IDENTITY_AUTO_DISCOVERY=false',
+  ...releaseSigningEnv,
   '--env', `ELECTRON_MIRROR=${process.env.ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/'}`,
   '--env', `ELECTRON_BUILDER_BINARIES_MIRROR=${process.env.ELECTRON_BUILDER_BINARIES_MIRROR || 'https://npmmirror.com/mirrors/electron-builder-binaries/'}`,
   '--volume', `${root}:/workspace`,

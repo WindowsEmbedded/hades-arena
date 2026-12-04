@@ -27,6 +27,8 @@
 
 **交互/表现**：底部 HUD（生命/护盾/模组图标与冷却、点击激活）、F1 目标详情弹窗、选中目标的攻击目标金色虚线、射程圆（选中显示 / Alt 全图）、缩放平滑无抖动、舰船贴图染色（己方天蓝 `#80D8FB`、敌方 `#FF608E`、冥犬 `#FEAFCD`）。
 
+**客户端更新**：Windows、Linux AppImage 和 Android 会自动检查 GitHub 最新 Release，并可从大厅查看更新说明、下载并启动系统安装流程；浏览器网页版不提供该入口。
+
 ## 快速开始
 
 依赖：Node.js、Python 3.10+；桌面端需 Electron。
@@ -82,11 +84,20 @@ npm start                           # 构建前端并启动：Python 服务器 +
 - Android APK：`npm run dist:android`（需 JDK 21+ 与 Android SDK）。
 - 详见 [BUILD.md](BUILD.md) 与 [ANDROID.md](ANDROID.md)。
 
+## 客户端 Release
+
+- `VERSION` 是桌面端和 Android 更新比较的唯一版本源；发布前修改它，并让 GitHub Release tag 使用相同版本（例如 `2026.1-2`）。
+- 每次发布 APK 前把 `android-version-code` 增加 1，并使用同一稳定签名构建：`npm run dist:android:release`。
+- Release 需上传固定资产名：`hades-arena-client-win.exe`、`hades-arena-client-linux.AppImage`、`hades-arena-android.apk`。
+- 客户端通过 GitHub `releases/latest` 检查更新；没有 Release、网络失败和当前已是最新版本都会在大厅显示对应状态。
+- 签名变量与 Docker 发布的完整步骤见 [BUILD.md](BUILD.md)。
+
 ## 测试
 
 ```bash
 .venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元/集成测试（266 个）
 npm run build                                        # TypeScript 编译
+npm run test:update                                 # Release 解析、版本比较和资产选择
 ```
 
 ## 目录结构

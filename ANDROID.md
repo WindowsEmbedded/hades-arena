@@ -31,6 +31,24 @@ npm run docker:android
 
 APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。镜像使用 JDK 21、Android SDK Platform 37、Build Tools 36，并缓存 Gradle/npm 下载。
 
+### Android 自更新与发布签名
+
+- 大厅中的“检查更新”使用 GitHub 最新 Release，并通过 Android `DownloadManager` 下载固定的 `hades-arena-android.apk`。
+- 下载完成后通过 FileProvider 打开系统 Package Installer；首次安装前可能需要在系统设置中允许本应用“安装未知应用”。
+- 新旧 APK 必须使用同一稳定签名，否则系统会拒绝覆盖安装。发布前把根目录 `android-version-code` 增加 1；版本展示来自 `VERSION`。
+
+```bash
+export HADES_ANDROID_KEYSTORE="$PWD/build/hades-release.keystore"
+export HADES_ANDROID_KEYSTORE_PASSWORD='...'
+export HADES_ANDROID_KEY_ALIAS='release'
+export HADES_ANDROID_KEY_PASSWORD='...'
+
+npm run dist:android:release        # 本机
+npm run docker:android:release     # Docker；keystore 必须位于项目目录
+```
+
+Release APK 输出为 `android/app/build/outputs/apk/release/app-release.apk`；上传到 GitHub Release 时改名为 `hades-arena-android.apk`。
+
 ## 方式三：本机构建 APK（Capacitor）
 
 在电脑上（需要 Node.js、JDK 21+ 和 Android SDK Platform 37 / Build Tools 36）：

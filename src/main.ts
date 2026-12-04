@@ -1,6 +1,7 @@
 import { Connection } from './net.js';
 import { Lobby, LobbyLoadout, RoomListState, RoomSummary } from './lobby.js';
 import { GameScreen, MapInfo } from './game.js';
+import { UpdateController } from './update-ui.js';
 
 declare global {
   interface Window {
@@ -111,6 +112,9 @@ const lobby = new Lobby(document, {
   },
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
+
+const updater = new UpdateController(document);
+updater.init();
 
 function openConnection(url: string, onOpenSend: () => void): void {
   conn?.close();

@@ -2,14 +2,19 @@
 // Build the Android APK via Capacitor.
 // Prerequisites: Node.js, JDK 21+, Android SDK (ANDROID_HOME or ~/Android/Sdk).
 // Usage: npm run dist:android
+// Signed release: npm run dist:android:release
 import { execSync } from 'node:child_process';
 import {
-  cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync,
+  cpSync, existsSync, mkdirSync, rmSync,
 } from 'node:fs';
 import { join, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { prepareAndroidUpdate, validateAndroidReleaseOptions } from './prepare-android-update.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+const releaseBuild = process.argv.includes('--release');
+validateAndroidReleaseOptions(releaseBuild, root);
+
 const run = (cmd, opts = {}) => execSync(cmd, { cwd: root, stdio: 'inherit', ...opts });
 
 function has(cmd) {
@@ -58,23 +63,17 @@ if (!existsSync(join(root, 'android'))) {
   run('npx cap sync android');
 }
 
-// Android devices need to connect to the game server's plain ws:// LAN
-// endpoint. Capacitor's generated manifest does not enable cleartext traffic.
-const manifestPath = join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
-let manifest = readFileSync(manifestPath, 'utf8');
-if (!manifest.includes('android:usesCleartextTraffic=')) {
-  manifest = manifest.replace(
-    '<application',
-    '<application\n        android:usesCleartextTraffic="true"',
-  );
-  writeFileSync(manifestPath, manifest);
-}
+console.log('==> 注入 Android 更新插件、版本和签名配置');
+prepareAndroidUpdate({ root, releaseBuild });
 
-console.log('==> 构建 APK (gradlew assembleDebug)');
-run((process.platform === 'win32' ? 'gradlew.bat' : './gradlew') + ' assembleDebug', {
+const buildVariant = releaseBuild ? 'Release' : 'Debug';
+console.log(`==> 构建 APK (gradlew assemble${buildVariant})`);
+run((process.platform === 'win32' ? 'gradlew.bat' : './gradlew') + ` assemble${buildVariant}`, {
   cwd: join(root, 'android'),
 });
 
-const apk = join(root, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+const variantDir = releaseBuild ? 'release' : 'debug';
+const apk = join(root, 'android', 'app', 'build', 'outputs', 'apk', variantDir,
+  releaseBuild ? 'app-release.apk' : 'app-debug.apk');
 console.log('==> APK 已生成:');
 console.log('   ', apk);
