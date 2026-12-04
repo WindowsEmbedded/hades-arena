@@ -96,15 +96,7 @@ class AIController:
         return best
 
     def _safe_belts(self) -> List[Dict[str, Any]]:
-        safe = []
-        for belt in self.g.belts:
-            if belt.get("hidden"):
-                continue
-            from_center = math.hypot(belt["x"], belt["y"])
-            if from_center > max(0.0, self.g.circle_next_radius - 12.0):
-                continue
-            safe.append(belt)
-        return safe
+        return self.g._ai_safe_belts()
 
     @staticmethod
     def _predicted_position(target: game.Ship) -> Tuple[float, float]:
@@ -129,20 +121,23 @@ class AIController:
             return None
         desired = self._preferred_distance(ship, ship.hp / max(1.0, ship.max_hp))
         target_xy = self._predicted_position(focus) if focus else (0.0, 0.0)
+        idle_others = [
+            (other.x, other.y) for other in self.g.ships.values()
+            if (other.alive and other.id != ship.id and other.player_id != 0
+                and other.waypoints == [] and other.parked_at is None)
+        ]
         best = None
         best_score = 1e30
         for belt in safe_belts:
             path = math.hypot(belt["x"] - ship.x, belt["y"] - ship.y)
             distance = math.hypot(belt["x"] - target_xy[0], belt["y"] - target_xy[1])
             score = abs(distance - desired) + path * 0.12
-            if self.g._sector_of(belt["x"], belt["y"]) == (0, 0):
+            if self.g._belt_sector(belt) == (0, 0):
                 score += 240.0
             # Separate from other idle ships enough to avoid exact overlap.
-            for other in self.g.ships.values():
-                if (other.alive and other.id != ship.id and other.player_id != 0
-                        and other.waypoints == [] and other.parked_at is None):
-                    if math.hypot(other.x - belt["x"], other.y - belt["y"]) < 20.0:
-                        score += 25.0
+            for ox, oy in idle_others:
+                if math.hypot(ox - belt["x"], oy - belt["y"]) < 20.0:
+                    score += 25.0
             if score < best_score:
                 best, best_score = belt, score
         return best
@@ -172,9 +167,11 @@ class AIController:
         if self.g.apply_cmd(ship.id, route):
             self.last_destination = target
 
-    def _enemies_near(self, ship: game.Ship, radius: float) -> List[game.Ship]:
+    def _enemies_near(self, ship: game.Ship, radius: float,
+                      enemies: Optional[List[game.Ship]] = None) -> List[game.Ship]:
+        source = self._enemy_ships(ship) if enemies is None else enemies
         return [
-            other for other in self._enemy_ships(ship)
+            other for other in source
             if math.hypot(other.x - ship.x, other.y - ship.y) <= radius
         ]
 
@@ -182,15 +179,15 @@ class AIController:
         if ship.shield in ("none", "regen", "motion") and ship.shield != "motion":
             return
         weapon_range = self._weapon_range(ship)
-        threatened = bool(self._enemies_near(ship, weapon_range * 1.3))
-        allies_near = any(
-            other.alive and other.team == ship.team and other.id != ship.id
-            for other in self.g.ships.values()
-        )
+        threatened = bool(self._enemies_near(ship, weapon_range * 1.3, enemies))
         if ship.shield == "motion":
             if ship.speed <= 0.5:
                 return
         elif ship.shield == "ally":
+            allies_near = any(
+                other.alive and other.team == ship.team and other.id != ship.id
+                for other in self.g.ships.values()
+            )
             if not allies_near and not threatened:
                 return
         elif not threatened and ship.hp / max(1.0, ship.max_hp) > 0.72:
@@ -237,9 +234,10 @@ class AIController:
         if not modules:
             return
         hp_ratio = ship.hp / max(1.0, ship.max_hp)
-        near = self._enemies_near(ship, 160.0)
+        near = self._enemies_near(ship, 160.0, enemies)
         focus_dist = (math.hypot(focus.x - ship.x, focus.y - ship.y)
                       if focus else 1e9)
+        focus_xy = self._predicted_position(focus) if focus else (ship.x, ship.y)
 
         if "emp" in modules and (len(near) >= 2 or any(
                 self.g._missile_team(ms) != ship.team
@@ -255,9 +253,11 @@ class AIController:
                     if math.hypot(b["x"] - ship.x, b["y"] - ship.y) <= 1400.0
                 ]
                 if destinations:
-                    chosen = min(destinations, key=lambda b: math.hypot(
-                        b["x"] - self._predicted_position(focus)[0],
-                        b["y"] - self._predicted_position(focus)[1])) if focus else destinations[0]
+                    chosen = min(
+                        destinations,
+                        key=lambda b: math.hypot(
+                            b["x"] - focus_xy[0], b["y"] - focus_xy[1]),
+                    ) if focus else destinations[0]
                     if self.g.activate_module(ship.id, "teleport"):
                         self.g.set_teleport_target(
                             ship.id, chosen["x"], chosen["y"])
@@ -289,12 +289,12 @@ class AIController:
             if self.g.activate_module(ship.id, "leap"):
                 return
         if "delta_rocket" in modules and focus is not None:
-            tx, ty = self._predicted_position(focus)
+            tx, ty = focus_xy
             if self.g.activate_module(ship.id, "delta_rocket"):
                 self.g.set_rocket_target(ship.id, tx, ty)
                 return
         if "omega_rocket" in modules and focus is not None and focus_dist <= 1000.0:
-            tx, ty = self._predicted_position(focus)
+            tx, ty = focus_xy
             if self.g.activate_module(ship.id, "omega_rocket"):
                 self.g.set_rocket_target(ship.id, tx, ty)
                 return

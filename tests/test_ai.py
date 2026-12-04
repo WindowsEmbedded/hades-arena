@@ -66,6 +66,16 @@ class PlayerAITest(unittest.TestCase):
         self.assertLessEqual(math.hypot(belt["x"], belt["y"]), g.circle_next_radius - 12.0)
         self.assertNotEqual(g._sector_of(belt["x"], belt["y"]), (0, 0))
 
+    def test_ai_safe_belt_candidates_are_shared_and_invalidated(self):
+        g = make_ai_game()
+        first = player_ai.AIController(g, "1", "high")
+        second = player_ai.AIController(g, "2", "high")
+        g.circle_next_radius = 500.0
+        candidates = first._safe_belts()
+        self.assertIs(candidates, second._safe_belts())
+        g.circle_shrinks_done += 1
+        self.assertIsNot(candidates, first._safe_belts())
+
     def test_ai_activates_shield_under_threat(self):
         g = make_ai_game(shield="omega")
         ai = player_ai.AIController(g, "1", "high")

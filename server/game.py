@@ -449,6 +449,22 @@ def hex_center(q: int, r: int) -> Tuple[float, float]:
     return x, y
 
 
+def _round_axial(qf: float, rf: float) -> Tuple[int, int]:
+    """Round fractional axial coordinates to the nearest hex center."""
+    sf = -qf - rf
+    q = round(qf)
+    r = round(rf)
+    s = round(sf)
+    dq = abs(q - qf)
+    dr = abs(r - rf)
+    ds = abs(s - sf)
+    if dq > dr and dq > ds:
+        q = -r - s
+    elif dr > ds:
+        r = -q - s
+    return int(q), int(r)
+
+
 def sector_centers() -> List[Tuple[int, int, int]]:
     """All sector axial coords for center + HEX_RINGS rings."""
     out: List[Tuple[int, int, int]] = []
@@ -472,12 +488,23 @@ def _map_radius() -> float:
     return mx
 
 
+_SECTOR_CENTERS = tuple(sector_centers())
+_SECTOR_KEYS = frozenset((q, r) for q, r, _k in _SECTOR_CENTERS)
+_SECTOR_POSITIONS = tuple((q, r, *hex_center(q, r)) for q, r, _k in _SECTOR_CENTERS)
+
+
 # initial circle hugs the outermost sectors; 10 shrinks by t=200s reach 60 AU
 CIRCLE_RADIUS_0 = round(_map_radius(), 1)
 CIRCLE_SHRINK_AMOUNT = (CIRCLE_RADIUS_0 - CIRCLE_MIN_RADIUS) / 10.0
 
 
+_MAP_BOUNDS_CACHE: Optional[Dict[str, float]] = None
+
+
 def map_bounds() -> Dict[str, float]:
+    global _MAP_BOUNDS_CACHE
+    if _MAP_BOUNDS_CACHE is not None:
+        return _MAP_BOUNDS_CACHE
     xs: List[float] = []
     ys: List[float] = []
     half_w = HEX_EDGE
@@ -486,10 +513,11 @@ def map_bounds() -> Dict[str, float]:
         cx, cy = hex_center(q, r)
         xs.extend((cx - half_w, cx + half_w))
         ys.extend((cy - half_h, cy + half_h))
-    return {
+    _MAP_BOUNDS_CACHE = {
         "min_x": min(xs), "max_x": max(xs),
         "min_y": min(ys), "max_y": max(ys),
     }
+    return _MAP_BOUNDS_CACHE
 
 
 def point_in_hex(dx: float, dy: float, r: float) -> bool:
@@ -694,6 +722,11 @@ class Game:
     ) -> None:
         self.ships: Dict[str, Ship] = {}
         self.belts: List[Dict[str, Any]] = generate_belts(rng)
+        self._belt_sectors: Dict[int, Optional[Tuple[int, int]]] = {
+            belt["id"]: self._sector_of(belt["x"], belt["y"]) for belt in self.belts
+        }
+        self._ai_safe_belts_key: Optional[Tuple[float, int]] = None
+        self._ai_safe_belts_cache: List[Dict[str, Any]] = []
         self._rng = rng
         self.cerberus_level = cerberus_level if cerberus_level in CERBERUS_LEVELS else "off"
         self._enable_center_damage = enable_center_damage
@@ -828,15 +861,34 @@ class Game:
         self.ships[ship.id] = ship
 
     def _sector_of(self, x: float, y: float) -> Optional[Tuple[int, int]]:
-        """Nearest sector center is a good enough hex membership test."""
-        best: Optional[Tuple[int, int]] = None
-        best_d: Optional[float] = None
-        for q, r, _k in sector_centers():
-            cx, cy = hex_center(q, r)
-            d = _dist(x, y, cx, cy)
-            if best_d is None or d < best_d:
-                best, best_d = (q, r), d
-        return best
+        """Return the containing/nearest sector using direct axial rounding."""
+        q = (2.0 * x) / (3.0 * HEX_EDGE)
+        r = y / (math.sqrt(3.0) * HEX_EDGE) - q / 2.0
+        sector = _round_axial(q, r)
+        if sector in _SECTOR_KEYS:
+            return sector
+        # Points just outside the playable bound may round beyond ring 3.
+        # Preserve the previous nearest-center behavior for that rare case.
+        nearest = min(
+            _SECTOR_POSITIONS,
+            key=lambda center: _dist(x, y, center[2], center[3]),
+        )
+        return nearest[0], nearest[1]
+
+    def _belt_sector(self, belt: Dict[str, Any]) -> Optional[Tuple[int, int]]:
+        return self._belt_sectors.get(belt["id"])
+
+    def _ai_safe_belts(self) -> List[Dict[str, Any]]:
+        """Visible next-circle belts shared by every AI at this shrink stage."""
+        key = (self.circle_next_radius, self.circle_shrinks_done)
+        if key != self._ai_safe_belts_key:
+            limit = max(0.0, self.circle_next_radius - 12.0)
+            self._ai_safe_belts_cache = [
+                belt for belt in self.belts
+                if not belt.get("hidden") and math.hypot(belt["x"], belt["y"]) <= limit
+            ]
+            self._ai_safe_belts_key = key
+        return self._ai_safe_belts_cache
 
     def _cerberus_goal(self, target: Ship) -> Tuple[float, float]:
         """Chase destination: the target's docking belt, its sailing destination,
@@ -954,7 +1006,7 @@ class Game:
             return
         nearest = min(targets, key=lambda s: _dist(ship.x, ship.y, s.x, s.y))
         belts = [b for b in self.belts
-                 if not b.get("hidden") and self._sector_of(b["x"], b["y"]) == home]
+                 if not b.get("hidden") and self._belt_sector(b) == home]
         if not belts:
             return
         far = max(belts, key=lambda b: _dist(nearest.x, nearest.y, b["x"], b["y"]))
@@ -2446,7 +2498,7 @@ class Game:
         if not foes:
             return False
         neighbors = self._adjacent_sectors(sec[0], sec[1])
-        return any(not b.get("hidden") and self._sector_of(b["x"], b["y"]) in neighbors
+        return any(not b.get("hidden") and self._belt_sector(b) in neighbors
                    for b in self.belts)
 
     def _do_destiny(self, ship: Ship) -> None:
@@ -2461,7 +2513,7 @@ class Game:
         sec = ship.cerberus_sector if ship.cerberus_type else self._sector_of(ship.x, ship.y)
         neighbors = self._adjacent_sectors(sec[0], sec[1]) if sec else set()
         belts = [b for b in self.belts if not b.get("hidden")
-                 and self._sector_of(b["x"], b["y"]) in neighbors]
+                 and self._belt_sector(b) in neighbors]
         rng = self._rng or random
         if belts:
             b = rng.choice(belts)

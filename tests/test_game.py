@@ -40,6 +40,25 @@ class HexMapTest(unittest.TestCase):
         self.assertAlmostEqual(y0, 0.0)
         self.assertAlmostEqual(math.hypot(x1 - x0, y1 - y0), math.sqrt(3) * game.HEX_EDGE)
 
+    def test_fast_sector_lookup_matches_nearest_center(self):
+        g = make_game(["battery", "battery"], positions=[(0.0, 0.0), (500.0, 0.0)])
+        centers = [(q, r) for q, r, _k in game.sector_centers()]
+        samples = [game.hex_center(q, r) for q, r in centers]
+        rng = random.Random(19)
+        samples.extend(
+            (rng.uniform(-1000.0, 1000.0), rng.uniform(-1000.0, 1000.0))
+            for _ in range(1000)
+        )
+        for x, y in samples:
+            actual = g._sector_of(x, y)
+            expected = min(
+                centers,
+                key=lambda qr: game._dist(x, y, *game.hex_center(*qr)),
+            )
+            actual_distance = game._dist(x, y, *game.hex_center(*actual))
+            expected_distance = game._dist(x, y, *game.hex_center(*expected))
+            self.assertAlmostEqual(actual_distance, expected_distance, places=7)
+
 
 class MovementTest(unittest.TestCase):
     def test_ship_reaches_waypoint_and_stops(self):
