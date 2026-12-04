@@ -40,6 +40,8 @@ npm start                           # 构建前端并启动：Python 服务器 +
 
 启动后在大厅输入昵称、选择武器/护盾/无人机/战斗模组并连接，然后创建房间或从列表/房间号搜索进入。创建者为房主，可设置人数（2–8）、冥犬难度并开始对战。房间在未开局且闲置 15 分钟后自动销毁；对局结束后也会关闭。「+ 本地测试窗口」会快速加入现有未开局房间，没有时创建新房间。
 
+昵称在连接期间全局唯一（忽略大小写、全角/半角差异）；连续 15 分钟没有操作会自动断开并释放昵称。
+
 服务器默认最多同时存在 10 个房间，可在项目根目录的 `server-config.json` 修改：
 
 ```json
@@ -83,7 +85,7 @@ npm start                           # 构建前端并启动：Python 服务器 +
 ## 测试
 
 ```bash
-.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元/集成测试（262 个）
+.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元/集成测试（266 个）
 npm run build                                        # TypeScript 编译
 ```
 

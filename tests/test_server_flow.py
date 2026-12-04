@@ -87,6 +87,7 @@ class MultiRoomFlowTest(unittest.IsolatedAsyncioTestCase):
         self._socks = []
         self._drains = []
         self._stores = {}
+        self._player_seq = 0
 
     async def asyncTearDown(self):
         for ws in self._socks:
@@ -117,7 +118,12 @@ class MultiRoomFlowTest(unittest.IsolatedAsyncioTestCase):
         await self._wait_for(store, "room_list")
         return ws, store
 
-    async def _create(self, ws, store, name="Host", room_name="房间"):
+    def _unique_name(self, prefix):
+        self._player_seq += 1
+        return f"{prefix}{self._player_seq}"
+
+    async def _create(self, ws, store, name=None, room_name="房间"):
+        name = name or self._unique_name("Host")
         await ws.send(json.dumps({
             "type": "create_room",
             "room_name": room_name,
@@ -130,7 +136,8 @@ class MultiRoomFlowTest(unittest.IsolatedAsyncioTestCase):
         )
         return welcome["room_no"], lobby
 
-    async def _join(self, ws, store, room_no, name="Guest"):
+    async def _join(self, ws, store, room_no, name=None):
+        name = name or self._unique_name("Guest")
         await ws.send(json.dumps({
             "type": "join_room",
             "room_no": room_no,
@@ -196,6 +203,66 @@ class MultiRoomFlowTest(unittest.IsolatedAsyncioTestCase):
         await self._join(guest, gs, room_no, name="搜到的玩家")
         room = server_main.room_manager.get_room(room_no)
         self.assertEqual(len(room.players), 2)
+
+    async def test_duplicate_nickname_is_rejected_case_insensitively(self):
+        first, fs = await self._connect()
+        await self._create(first, fs, name="Alice", room_name="Alice房")
+        duplicate, ds = await self._connect()
+        await duplicate.send(json.dumps({
+            "type": "create_room", "room_name": "冒名房",
+            **_loadout(name="  Ａlice  "),
+        }))
+        error = await self._wait_for(ds, "error")
+        self.assertEqual(error["code"], "name_taken")
+        self.assertFalse(any(m.get("type") == "welcome" for m in ds))
+        self.assertEqual(len(server_main.room_manager.rooms), 1)
+
+    async def test_duplicate_spectator_name_cannot_interrupt_running_player(self):
+        room_no, socks, stores = await self._start_players(2)
+        impostor, impostor_store = await self._connect()
+        await impostor.send(json.dumps({
+            "type": "join_room", "room_no": room_no, **_loadout(name="P1"),
+        }))
+        error = await self._wait_for(impostor_store, "error")
+        self.assertEqual(error["code"], "name_taken")
+        room = server_main.room_manager.get_room(room_no)
+        self.assertEqual(len(room.players), 2)
+        self.assertEqual(len(room.spectators), 0)
+        self.assertFalse(any(m.get("type") == "game_over" for m in stores[0]))
+
+    async def test_disconnect_releases_nickname(self):
+        first, fs = await self._connect()
+        room_no, _ = await self._create(first, fs, name="ReleaseMe")
+        await first.close()
+        for _ in range(100):
+            if all(s.name_key != "releaseme" for s in server_main.sessions.values()):
+                break
+            await asyncio.sleep(0.02)
+        second, ss = await self._connect()
+        await second.send(json.dumps({
+            "type": "create_room", "room_name": "复用昵称",
+            **_loadout(name="ReleaseMe"),
+        }))
+        await self._wait_for(ss, "welcome")
+        self.assertIsNone(server_main.room_manager.get_room(room_no))
+
+    async def test_idle_session_is_kicked_and_releases_nickname(self):
+        ws, store = await self._connect()
+        await self._create(ws, store, name="IdleName")
+        session = next(s for s in server_main.sessions.values()
+                       if s.name_key == "idlename")
+        session.last_activity -= server_main.SESSION_IDLE_TIMEOUT + 1.0
+        await server_main._kick_idle_sessions()
+        await asyncio.wait_for(ws.wait_closed(), timeout=2.0)
+        for _ in range(100):
+            if all(s.name_key != "idlename" for s in server_main.sessions.values()):
+                break
+            await asyncio.sleep(0.02)
+        replacement, replacement_store = await self._connect()
+        await replacement.send(json.dumps({
+            "type": "create_room", **_loadout(name="IdleName"),
+        }))
+        await self._wait_for(replacement_store, "welcome")
 
     async def test_quick_join_reuses_existing_open_room(self):
         a, sa = await self._connect()

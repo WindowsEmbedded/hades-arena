@@ -2,7 +2,7 @@ export class Connection {
   private ws: WebSocket;
   onMessage: (msg: unknown) => void = () => {};
   onOpen: () => void = () => {};
-  onClose: () => void = () => {};
+  onClose: (event: CloseEvent) => void = () => {};
   onError: (e: Event) => void = () => {};
 
   constructor(url: string) {
@@ -15,7 +15,7 @@ export class Connection {
       }
     };
     this.ws.onopen = () => this.onOpen();
-    this.ws.onclose = () => this.onClose();
+    this.ws.onclose = (event) => this.onClose(event);
     this.ws.onerror = (e) => this.onError(e);
   }
 

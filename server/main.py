@@ -10,6 +10,7 @@ import random
 import sys
 import time
 import traceback
+import unicodedata
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -24,6 +25,7 @@ from player_ai import AIController
 PORT = int(os.environ.get("PORT", "8765"))
 SPECTATOR_LIMIT = 20
 ROOM_IDLE_TIMEOUT = 15 * 60
+SESSION_IDLE_TIMEOUT = 15 * 60
 ROOM_CLEANUP_INTERVAL = 30.0
 DEFAULT_MAX_ROOMS = 10
 CONFIG_NAME = "server-config.json"
@@ -146,6 +148,10 @@ class ClientSession:
         self.ws = ws
         self.room: Optional[Room] = None
         self.player: Optional[Player] = None
+        self.name = ""
+        self.name_key = ""
+        self.last_activity = time.monotonic()
+        self.idle_closing = False
 
 
 class RoomManager:
@@ -205,6 +211,30 @@ def _normalize_module(module: Any) -> str:
 
 def _normalize_drone(module: Any) -> str:
     return module if module in game.DRONE_MODULE_KEYS else ""
+
+
+def _normalize_player_name(raw: Any, fallback: str = "玩家") -> str:
+    name = unicodedata.normalize("NFKC", str(raw or fallback)).strip()
+    return name[:16] or fallback
+
+
+def _player_name_key(name: str) -> str:
+    return name.casefold()
+
+
+async def _claim_player_name(session: ClientSession,
+                             msg: Dict[str, Any]) -> bool:
+    if session.name_key:
+        return True
+    name = _normalize_player_name(msg.get("name"))
+    key = _player_name_key(name)
+    if any(other is not session and other.name_key == key
+           for other in sessions.values()):
+        await _send_error(session.ws, "该昵称已被连接中的玩家使用", "name_taken")
+        return False
+    session.name = name
+    session.name_key = key
+    return True
 
 
 def _normalize_loadout(data: Dict[str, Any]) -> Dict[str, Any]:
@@ -601,9 +631,11 @@ async def on_disconnect(ws) -> None:
 
 
 def _make_player(room: Room, msg: Dict[str, Any], ws) -> Player:
+    name = _normalize_player_name(
+        msg.get("name"), f"玩家{room.next_pid}")
     player = Player(
         room.next_pid,
-        str(msg.get("name") or f"玩家{room.next_pid}")[:16],
+        name,
         _normalize_weapon(msg.get("weapon")),
         ws,
     )
@@ -618,6 +650,8 @@ def _make_player(room: Room, msg: Dict[str, Any], ws) -> Player:
 
 async def _join_as_player(session: ClientSession, room: Room,
                           msg: Dict[str, Any]) -> bool:
+    if not await _claim_player_name(session, msg):
+        return False
     if room.status == "playing":
         await _send_error(session.ws, "对局已经开始，只能观战", "room_playing")
         return False
@@ -645,12 +679,14 @@ async def _join_as_player(session: ClientSession, room: Room,
 
 async def _join_as_spectator(session: ClientSession, room: Room,
                              msg: Dict[str, Any]) -> bool:
+    if not await _claim_player_name(session, msg):
+        return False
     if len(room.spectators) >= SPECTATOR_LIMIT:
         await _send_error(session.ws, "观战人数已满（20）", "spectator_full")
         return False
     spec = Player(
         room.next_pid,
-        str(msg.get("name") or f"观众{room.next_pid}")[:16],
+        session.name or f"观众{room.next_pid}",
         "battery", session.ws,
     )
     spec.spectator = True
@@ -679,6 +715,8 @@ async def _join_room(session: ClientSession, room: Room, msg: Dict[str, Any]) ->
 
 
 async def _quick_join(session: ClientSession, msg: Dict[str, Any]) -> bool:
+    if not await _claim_player_name(session, msg):
+        return False
     for room in room_manager.rooms.values():
         if room.status != "playing" and len(_all_players(room)) < room.target_count:
             return await _join_as_player(session, room, msg)
@@ -690,6 +728,8 @@ async def _quick_join(session: ClientSession, msg: Dict[str, Any]) -> bool:
 
 
 async def _create_room(session: ClientSession, msg: Dict[str, Any]) -> None:
+    if not await _claim_player_name(session, msg):
+        return
     room = room_manager.create_room(str(msg.get("room_name") or ""))
     if room is None:
         await _send_error(session.ws, "服务器房间数已达上限", "max_rooms")
@@ -701,7 +741,21 @@ async def _room_cleanup_loop() -> None:
     while True:
         for room in room_manager.expire_idle():
             await destroy_room(room, "idle_timeout")
+        await _kick_idle_sessions()
         await asyncio.sleep(ROOM_CLEANUP_INTERVAL)
+
+
+async def _kick_idle_sessions(now: Optional[float] = None) -> None:
+    now = time.monotonic() if now is None else now
+    for session in list(sessions.values()):
+        if (session.idle_closing
+                or now - session.last_activity < SESSION_IDLE_TIMEOUT):
+            continue
+        session.idle_closing = True
+        try:
+            await session.ws.close(code=4001, reason="长时间未活动，连接已断开")
+        except Exception:
+            pass
 
 
 async def handler(ws) -> None:
@@ -717,6 +771,8 @@ async def handler(ws) -> None:
             if not isinstance(msg, dict):
                 continue
             mtype = msg.get("type")
+            if mtype != "ping":
+                session.last_activity = time.monotonic()
             if mtype == "list_rooms":
                 await _send(ws, _room_list_payload())
                 continue

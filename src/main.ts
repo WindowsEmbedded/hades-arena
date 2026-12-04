@@ -116,10 +116,12 @@ function openConnection(url: string, onOpenSend: () => void): void {
   conn?.close();
   conn = new Connection(url);
   conn.onOpen = onOpenSend;
-  conn.onClose = () => {
+  conn.onClose = (event) => {
     lobby.setConnecting(false);
     lobby.setConnected(false);
-    if (!game) lobby.setStatus('连接已断开');
+    if (!game) {
+      lobby.setStatus(event.reason ? `连接已断开：${event.reason}` : '连接已断开');
+    }
   };
   conn.onError = () => {
     lobby.setConnecting(false);
