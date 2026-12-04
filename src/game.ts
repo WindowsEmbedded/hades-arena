@@ -460,6 +460,8 @@ export class GameScreen {
   private allyRingBlue: HTMLCanvasElement | null = null;
   private allyRingRed: HTMLCanvasElement | null = null;
   private onReturnToRooms: () => void;
+  private readonly listenerController = new AbortController();
+  private listenersDisposed = false;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -508,20 +510,26 @@ export class GameScreen {
     // Clear a previous match's result before this new match becomes visible.
     this.overlayEl.hidden = true;
     this.rankingEl.replaceChildren();
+    this.moduleIconsEl.replaceChildren();
+    this.selHintEl.style.display = 'none';
+    this.confirmRowEl.style.display = 'none';
+    this.detailPanelEl.hidden = true;
+    this.hudRight.replaceChildren();
     const backBtn = doc.getElementById('backBtn') as HTMLButtonElement | null;
     if (backBtn) backBtn.onclick = null;
 
     this.inspected = opts.myShipId ? { kind: 'ship', id: opts.myShipId } : null;
+    const listenerOptions = { signal: this.listenerController.signal };
 
     this.sailBtnEl.addEventListener('click', () => {
       if (this.selectMode === 'off' && !this.deltaWaypointPicking) this.handleF2();
-    });
-    this.yesBtnEl.addEventListener('click', () => this.confirmPicked());
-    this.noBtnEl.addEventListener('click', () => this.handleF3OrEsc());
-    this.detailBtnEl.addEventListener('click', () => this.toggleDetail());
-    this.rangeBtnEl.addEventListener('click', () => this.toggleRanges());
+    }, listenerOptions);
+    this.yesBtnEl.addEventListener('click', () => this.confirmPicked(), listenerOptions);
+    this.noBtnEl.addEventListener('click', () => this.handleF3OrEsc(), listenerOptions);
+    this.detailBtnEl.addEventListener('click', () => this.toggleDetail(), listenerOptions);
+    this.rangeBtnEl.addEventListener('click', () => this.toggleRanges(), listenerOptions);
 
-    window.addEventListener('resize', this.resize);
+    window.addEventListener('resize', this.resize, listenerOptions);
     window.addEventListener('keydown', (e) => {
       if (e.ctrlKey && e.key.toLowerCase() === 's') {
         e.preventDefault();
@@ -540,7 +548,7 @@ export class GameScreen {
         e.preventDefault();
         this.handleF3OrEsc();
       }
-    });
+    }, listenerOptions);
     this.bindInput();
     this.resize();
 
@@ -663,6 +671,16 @@ export class GameScreen {
 
   hide(): void {
     this.stop();
+    if (!this.listenersDisposed) {
+      this.listenersDisposed = true;
+      this.listenerController.abort();
+    }
+    this.pointers.clear();
+    this.pinchStart = null;
+    this.panStart = null;
+    this.dragging = false;
+    this.panning = false;
+    this.pressPos = null;
     this.overlayEl.hidden = true;
     document.getElementById('game')!.style.display = 'none';
   }
@@ -738,6 +756,7 @@ export class GameScreen {
   }
 
   private bindInput(): void {
+    const listenerOptions = { signal: this.listenerController.signal };
     this.canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
       let dy = e.deltaY;
@@ -745,15 +764,15 @@ export class GameScreen {
       const factor = Math.max(0.7, Math.min(1.4, Math.exp(-dy * 0.0012)));
       const rect = this.canvas.getBoundingClientRect();
       this.applyZoom(factor, e.clientX - rect.left, e.clientY - rect.top);
-    }, { passive: false });
+    }, { passive: false, signal: this.listenerController.signal });
 
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Alt') this.altHeld = true;
-    });
+    }, listenerOptions);
     window.addEventListener('keyup', (e) => {
       if (e.key === 'Alt') this.altHeld = false;
-    });
-    window.addEventListener('blur', () => { this.altHeld = false; });
+    }, listenerOptions);
+    window.addEventListener('blur', () => { this.altHeld = false; }, listenerOptions);
 
     this.canvas.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -872,7 +891,7 @@ export class GameScreen {
       this.panning = true;
       this.panStart = { x: e.clientX, y: e.clientY, ox: this.transform.ox, oy: this.transform.oy };
       try { this.canvas.setPointerCapture(e.pointerId); } catch { /* synthetic events */ }
-    });
+    }, listenerOptions);
     this.canvas.addEventListener('pointermove', (e) => {
       const p = this.pointers.get(e.pointerId);
       if (p) { p.x = e.clientX; p.y = e.clientY; }
@@ -905,7 +924,7 @@ export class GameScreen {
       }
       const [wx, wy] = this.toWorld(e.clientX, e.clientY);
       this.dragBelt = this.nearestBelt(wx, wy);
-    });
+    }, listenerOptions);
     const endDrag = (e: PointerEvent): void => {
       this.pointers.delete(e.pointerId);
       if (this.pointers.size < 2) this.pinchStart = null;
@@ -941,12 +960,12 @@ export class GameScreen {
         this.sendCmd([...me.waypoints, [belt.x, belt.y]]);
       }
     };
-    this.canvas.addEventListener('pointerup', endDrag);
-    this.canvas.addEventListener('pointercancel', endDrag);
+    this.canvas.addEventListener('pointerup', endDrag, listenerOptions);
+    this.canvas.addEventListener('pointercancel', endDrag, listenerOptions);
     this.canvas.addEventListener('dblclick', () => {
       this.resize(); // reset view to fit whole map
-    });
-    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    }, listenerOptions);
+    this.canvas.addEventListener('contextmenu', (e) => e.preventDefault(), listenerOptions);
   }
 
   private nearestBelt(wx: number, wy: number): { x: number; y: number } | null {
