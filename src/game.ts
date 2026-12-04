@@ -106,6 +106,7 @@ interface ShipSnap {
   shield_timer: number;
   shield_hp: number;
   shield_regen_ticks: number;
+  shield_disabled_ticks?: number;
   shield_bypass_pct?: number;
   shield_bypass_ticks?: number;
   omega_dark_aura_ticks?: number;
@@ -190,6 +191,8 @@ interface MissileSnap {
   emp_ticks?: number;
   is_bomb?: boolean;
   bomb_trigger_ticks?: number;
+  target_id?: string | null;
+  shield_disable_ticks?: number;
 }
 
 interface Explosion {
@@ -279,6 +282,7 @@ interface RenderShip {
   shieldTimer: number;
   shieldHp: number;
   shieldRegenTicks: number;
+  shieldDisabledTicks: number;
   shieldBypassPct: number;
   shieldBypassTicks: number;
   omegaDarkAuraTicks: number;
@@ -1373,6 +1377,7 @@ export class GameScreen {
           shieldTimer: s.shield_timer || 0,
           shieldHp: s.shield_hp || 0,
           shieldRegenTicks: s.shield_regen_ticks || 0,
+          shieldDisabledTicks: s.shield_disabled_ticks || 0,
           shieldBypassPct: s.shield_bypass_pct || 0,
           shieldBypassTicks: s.shield_bypass_ticks || 0,
           omegaDarkAuraTicks: s.omega_dark_aura_ticks || 0,
@@ -1451,6 +1456,7 @@ export class GameScreen {
       rs.shieldTimer = s.shield_timer || 0;
       rs.shieldHp = s.shield_hp || 0;
       rs.shieldRegenTicks = s.shield_regen_ticks || 0;
+      rs.shieldDisabledTicks = s.shield_disabled_ticks || 0;
       rs.shieldBypassPct = s.shield_bypass_pct || 0;
       rs.shieldBypassTicks = s.shield_bypass_ticks || 0;
       rs.omegaDarkAuraTicks = s.omega_dark_aura_ticks || 0;
@@ -1569,6 +1575,11 @@ export class GameScreen {
         this.pulses.push({ x: ev.x || 0, y: ev.y || 0, range: 60, color: 'rgba(128,216,251,0.7)', t0: now });
       } else if (ev.kind === 'drone_destroyed' || ev.kind === 'drone_expired') {
         this.explosions.push({ x: ev.x || 0, y: ev.y || 0, t0: now, weapon: 'drone' });
+      } else if (ev.kind === 'shield_disabled') {
+        this.pulses.push({
+          x: ev.x || 0, y: ev.y || 0, range: 36,
+          color: 'rgba(110,120,145,0.9)', t0: now,
+        });
       }
     }
     if (this.beams.length > 120) this.beams.splice(0, this.beams.length - 120);
@@ -1719,6 +1730,9 @@ export class GameScreen {
   }
 
   private shieldStatusText(ship: RenderShip, own: boolean): { ratio: number; text: string; dim: number } {
+    if (ship.shieldDisabledTicks > 0) {
+      return { ratio: 0, text: `护盾失效 ${ship.shieldDisabledTicks.toFixed(1)}s`, dim: 0.35 };
+    }
     let shieldRatio = 0;
     let shieldStatus = '';
     let dim = 1;
@@ -2192,6 +2206,7 @@ export class GameScreen {
     const ctx = this.ctx;
     for (const rs of this.ships.values()) {
       if (!rs.alive) continue;
+      if (rs.shieldDisabledTicks > 0) continue;
       const sx = this.toScreenX(rs.cx);
       const sy = this.toScreenY(rs.cy);
       if (rs.shieldType === 'impulse' && rs.shieldPhase === 'impulse') {
@@ -2476,6 +2491,9 @@ export class GameScreen {
           this.addDetailRow(panel, '暗物质', `第一航点后速度 +${deltaEffect.deltaSpeedIncrPct}% · 伤害 +${deltaEffect.deltaDamageIncrPct}%`);
         }
       }
+      if ((ms.shield_disable_ticks || 0) > 0) {
+        this.addDetailRow(panel, '命中效果', `护盾失效 ${ms.shield_disable_ticks}s`);
+      }
       panel.hidden = false;
       return;
     }
@@ -2498,8 +2516,25 @@ export class GameScreen {
         if (w.minRange) this.addDetailRow(panel, '最小射程', `${w.minRange} AU`);
         this.addDetailRow(panel, '攻击间隔', `${w.interval}s`);
         if (dc?.missile) {
+          const owner = ship.droneOwner ? this.ships.get(ship.droneOwner) : null;
+          const droneIndex = owner?.droneModules.indexOf(ship.droneType) ?? -1;
+          const droneVariant = droneIndex >= 0
+            ? (owner?.droneModuleVariants[droneIndex] || 'none') : 'none';
+          const droneEffect = VARIANT_EFFECTS[`${ship.droneType}:${droneVariant}`];
+          if (droneVariant !== 'none') {
+            const label = dc?.label || ship.droneType;
+            this.addDetailRow(panel, '无人机变种', moduleDisplayName(label, droneVariant));
+          }
+          if (droneEffect?.rocketHpBoostPct) {
+            this.addDetailRow(panel, '火箭生命加成', `+${droneEffect.rocketHpBoostPct}%`);
+          }
+          if (droneEffect?.shieldDisableSeconds) {
+            this.addDetailRow(panel, '命中效果',
+              `护盾失效 ${droneEffect.shieldDisableSeconds}s`);
+          }
           this.addDetailRow(panel, '火箭速度', `${dc.missile.speed} AU/s`);
-          this.addDetailRow(panel, '火箭生命', `${dc.missile.hp}`);
+          const missileHp = dc.missile.hp * (1 + (droneEffect?.rocketHpBoostPct || 0) / 100);
+          this.addDetailRow(panel, '火箭生命', `${missileHp}`);
           this.addDetailRow(panel, '爆炸伤害', `${dc.missile.damage.toLocaleString()}（范围 ${dc.missile.blast} AU）`);
         }
       }
@@ -2513,7 +2548,9 @@ export class GameScreen {
       this.addDetailRow(panel, '生命', `${Math.ceil(ship.hp)}/${ship.maxHp}`);
       if (ship.shieldType !== 'none') {
         let txt: string;
-        if (ship.shieldType === 'alpha') {
+        if (ship.shieldDisabledTicks > 0) {
+          txt = `失效 ${ship.shieldDisabledTicks.toFixed(1)}s`;
+        } else if (ship.shieldType === 'alpha') {
           txt = ship.shieldPhase === 'active'
             ? '无敌'
             : ship.shieldPhase === 'cooling'
@@ -2605,6 +2642,14 @@ export class GameScreen {
             ship.combatModuleVariants[i] || 'none')}·${this.moduleStatusText(ship, k)}`)
           .join('，');
         this.addDetailRow(panel, '战斗模组', mods);
+      }
+      if (ship.droneModules && ship.droneModules.length > 0) {
+        const drones = ship.droneModules
+          .map((key, i) => moduleDisplayName(
+            DRONE_MODULES[key]?.label || key,
+            ship.droneModuleVariants[i] || 'none'))
+          .join('，');
+        this.addDetailRow(panel, '无人机模组', drones);
       }
     }
     panel.hidden = false;
@@ -3004,7 +3049,8 @@ export class GameScreen {
       }
 
       // shield visual while active
-      if (rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse') {
+      if (rs.shieldDisabledTicks <= 0
+          && (rs.shieldPhase === 'active' || rs.shieldPhase === 'impulse')) {
         if (rs.shieldType === 'omega') {
           // omega shield: deep blue circle wrapping the ship
           const r = 40;
@@ -3056,7 +3102,7 @@ export class GameScreen {
         ctx.strokeStyle = own ? '#80D8FB' : '#FF608E';
         ctx.lineWidth = 2;
         ctx.strokeRect(x - fw / 2, y - fh / 2, fw, fh);
-      } else if (this.shieldSprite && rs.shieldType !== 'blast') {
+      } else if (rs.shieldDisabledTicks <= 0 && this.shieldSprite && rs.shieldType !== 'blast') {
           const sd = 76;
           ctx.save();
           ctx.globalAlpha = 0.9;

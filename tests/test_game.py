@@ -2576,10 +2576,13 @@ if __name__ == "__main__":
 
 
 class DroneModuleTest(unittest.TestCase):
-    def make_drone_game(self, weapons, positions, drones):
+    def make_drone_game(self, weapons, positions, drones, drone_variants=None):
         players = [
             SimpleNamespace(id=i + 1, name=f"P{i + 1}", weapon=weapons[i], shield="none",
-                            combat_modules=[], drone_modules=list(drones[i]))
+                            combat_modules=[], drone_modules=list(drones[i]),
+                            drone_module_variants=list(
+                                drone_variants[i] if drone_variants
+                                else ["none"] * len(drones[i])))
             for i in range(len(weapons))
         ]
         return game.Game(players, spawn_positions=positions, rng=random.Random(3),
@@ -2631,6 +2634,107 @@ class DroneModuleTest(unittest.TestCase):
         for _ in range(round(14.0 / game.TICK_DT) + 10):
             g.update()
         self.assertFalse(any(ms.weapon == "drone_rocket" for ms in g.missiles))
+
+    def test_light_rocket_drone_boosts_all_owner_rockets(self):
+        g = self.make_drone_game(
+            ["rocket_launcher", "battery"], [(0.0, 0.0), (300.0, 0.0)],
+            [["rocket"], []], drone_variants=[["light"], []])
+        g.ships["2"].emp_ticks = 9999
+        g.update()
+        owner_rocket = next(ms for ms in g.missiles if ms.weapon == "rocket_launcher")
+        self.assertEqual(owner_rocket.hp, 3000.0)  # 1000 + 200%
+        self.assertEqual(owner_rocket.max_hp, 3000.0)
+        missile_snap = next(m for m in g.snapshot()["missiles"]
+                            if m["weapon"] == "rocket_launcher")
+        self.assertEqual(missile_snap["max_hp"], 3000.0)
+
+        g.ships["1"].weapon = "battery"
+        g.ships["2"].max_hp = g.ships["2"].hp = 1_000_000.0
+        g.activate_drone("1", "rocket", 100.0, 0.0)
+        for _ in range(round(12.5 / game.TICK_DT)):
+            g.update()
+        drone_rocket = next(ms for ms in g.missiles if ms.weapon == "drone_rocket")
+        self.assertEqual(drone_rocket.hp, 1500.0)  # 500 + 200%
+        self.assertEqual(drone_rocket.max_hp, 1500.0)
+
+    def test_light_rocket_drone_boosts_combat_rockets(self):
+        players = [
+            SimpleNamespace(id=1, name="P1", weapon="battery", shield="none",
+                            combat_modules=["delta_rocket"],
+                            combat_module_variants=["none"],
+                            drone_modules=["rocket"], drone_module_variants=["light"]),
+            SimpleNamespace(id=2, name="P2", weapon="battery", shield="none",
+                            combat_modules=[], drone_modules=[]),
+        ]
+        g = game.Game(players, spawn_positions=[(0.0, 0.0), (300.0, 0.0)],
+                      enable_center_damage=False)
+        g.activate_module("1", "delta_rocket")
+        g.set_rocket_target("1", 200.0, 0.0)
+        rocket = next(ms for ms in g.missiles if ms.weapon == "delta_rocket")
+        self.assertEqual(rocket.hp, 960.0)  # 320 + 200%
+
+    def test_dark_rocket_drone_disables_only_hit_target_shield(self):
+        g = self.make_drone_game(
+            ["battery", "battery", "battery"],
+            [(0.0, 0.0), (300.0, 0.0), (320.0, 0.0)],
+            [["rocket"], [], []], drone_variants=[["dark"], [], []])
+        g.activate_drone("1", "rocket", 100.0, 0.0)
+        drone = g.ships["d1"]
+        target = g.ships["2"]
+        other = g.ships["3"]
+        target.shield = "alpha"
+        target.shield_phase = "active"
+        other.shield = "alpha"
+        other.shield_phase = "active"
+        ms = game.Missile(
+            id=999, from_id=drone.id, x=target.x, y=target.y,
+            dest_x=target.x, dest_y=target.y, weapon="drone_rocket",
+            speed=100.0, damage=0.0, blast=100.0, hp=1500.0, max_hp=1500.0,
+            target_id=target.id,
+            shield_disable_ticks=g._drone_rocket_shield_disable_ticks(drone),
+        )
+        g._explode_missile(ms)
+        self.assertEqual(ms.shield_disable_ticks, 500)
+        self.assertEqual(target.shield_disabled_ticks, 500)
+        self.assertEqual(other.shield_disabled_ticks, 0)
+        self.assertTrue(any(ev["kind"] == "shield_disabled" for ev in g.events))
+        ship_snap = next(s for s in g.snapshot()["ships"] if s["id"] == target.id)
+        self.assertEqual(ship_snap["shield_disabled_ticks"], 25.0)
+        self.assertGreater(target.hp, 0.0)  # impact damage was still shielded
+        hp_before = target.hp
+        g._apply_damage(target, 1000.0)
+        self.assertAlmostEqual(target.hp, hp_before - 1000.0)
+        self.assertFalse(g.activate_shield("2"))  # cannot activate while suppressed
+        for _ in range(500):
+            g._update_shields(game.TICK_DT)
+        self.assertEqual(target.shield_disabled_ticks, 0)
+        hp_before = target.hp
+        g._apply_damage(target, 1000.0)
+        self.assertEqual(target.hp, hp_before)  # Alpha shield is active again
+
+    def test_dark_rocket_drone_does_not_affect_owner_weapon_rockets(self):
+        g = self.make_drone_game(
+            ["rocket_launcher", "battery"], [(0.0, 0.0), (300.0, 0.0)],
+            [["rocket"], []], drone_variants=[["dark"], []])
+        g.ships["2"].emp_ticks = 9999
+        g.update()
+        rocket = next(ms for ms in g.missiles if ms.weapon == "rocket_launcher")
+        self.assertEqual(rocket.shield_disable_ticks, 0)
+
+    def test_destroyed_dark_drone_rocket_does_not_disable_shield(self):
+        g = self.make_drone_game(
+            ["battery", "battery"], [(0.0, 0.0), (300.0, 0.0)],
+            [["rocket"], []], drone_variants=[["dark"], []])
+        g.activate_drone("1", "rocket", 100.0, 0.0)
+        drone = g.ships["d1"]
+        ms = game.Missile(
+            id=999, from_id=drone.id, x=0.0, y=0.0,
+            dest_x=0.0, dest_y=0.0, weapon="drone_rocket", speed=0.0,
+            damage=0.0, blast=100.0, hp=1.0, max_hp=1500.0,
+            target_id="2", shield_disable_ticks=500,
+        )
+        g._destroy_missile(ms, g.ships["2"])
+        self.assertEqual(g.ships["2"].shield_disabled_ticks, 0)
 
     def test_chain_ray_drone_beam_damage(self):
         g = self.make_drone_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],

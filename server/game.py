@@ -96,6 +96,12 @@ VARIANT_EFFECTS: Dict[Tuple[str, str, str], Dict[str, Any]] = {
     ("combat", "delta_rocket", "light"): {
         "projectile_speed_incr_pct": 200.0,
     },
+    ("drone", "rocket", "light"): {
+        "rocket_hp_boost_pct": 200.0,
+    },
+    ("drone", "rocket", "dark"): {
+        "shield_disable_seconds": 25.0,  # DisableShieldTicks 500 / 20
+    },
 }
 
 
@@ -630,6 +636,7 @@ class Ship:
     shield_cd_ticks: int = 0    # cooldown remaining, counted from activation
     shield_hp: float = 0.0      # impulse/regen shield strength remaining
     shield_regen_ticks: int = 0  # regen shield: ticks until regeneration starts
+    shield_disabled_ticks: int = 0  # Dark Rocket Drone shield suppression
     omega_dark_aura_ticks: int = 0  # dark Omega shield-effectiveness debuff
     speed_mult: float = 1.0     # impulse speed boost while in the impulse phase
     death_order: Optional[int] = None
@@ -707,6 +714,8 @@ class Missile:
     bomb_trigger_ticks: int = 0
     variant: str = "none"
     area_heal_total: float = 0.0
+    target_id: Optional[str] = None
+    shield_disable_ticks: int = 0
     delta_leg: int = 0
     additional_waypoint: Optional[Tuple[float, float]] = None
 
@@ -1477,6 +1486,34 @@ class Game:
         variant = self._combat_module_variant(ship, module)
         return VARIANT_EFFECTS.get(("combat", module, variant), {})
 
+    def _drone_module_effect(self, ship: Ship, module: str) -> Dict[str, Any]:
+        try:
+            index = ship.drone_modules.index(module)
+        except ValueError:
+            return {}
+        variant = (ship.drone_module_variants[index]
+                   if index < len(ship.drone_module_variants) else "none")
+        return VARIANT_EFFECTS.get(("drone", module, variant), {})
+
+    def _rocket_effect_owner(self, ship: Ship) -> Ship:
+        if ship.drone_owner:
+            owner = self.ships.get(ship.drone_owner)
+            if owner is not None:
+                return owner
+        return ship
+
+    def _rocket_hp_multiplier(self, ship: Ship) -> float:
+        owner = self._rocket_effect_owner(ship)
+        effect = self._drone_module_effect(owner, "rocket")
+        return 1.0 + float(effect.get("rocket_hp_boost_pct", 0.0)) / 100.0
+
+    def _drone_rocket_shield_disable_ticks(self, ship: Ship) -> int:
+        if ship.weapon != "drone_rocket":
+            return 0
+        owner = self._rocket_effect_owner(ship)
+        effect = self._drone_module_effect(owner, "rocket")
+        return round(float(effect.get("shield_disable_seconds", 0.0)) / TICK_DT)
+
     def _projectile_speed_multiplier(self, ship: Ship) -> float:
         """Light Delta Rocket boosts every missile launched by its owner ship."""
         effect = self._combat_module_effect(ship, "delta_rocket")
@@ -1755,7 +1792,10 @@ class Game:
         bypass, _ticks = (0.0, 0.0) if target.shield == "blast" else self._dark_omega_effect_on(target)
         bypass_damage = dmg * bypass
         dmg -= bypass_damage
-        if target.shield == "motion":
+        shield_disabled = target.shield_disabled_ticks > 0
+        if shield_disabled:
+            pass  # Dark Rocket Drone suppresses all of the target's own shields
+        elif target.shield == "motion":
             # motion shield: absorbs a fixed % of damage only while moving
             if target.speed > 0.5:
                 dmg *= (1.0 - SHIELDS["motion"]["motion_pct"])
@@ -1813,6 +1853,7 @@ class Game:
         shields = [
             s for s in self.ships.values()
             if s.alive and s.shield == "blast" and s.shield_phase == "active"
+            and s.shield_disabled_ticks <= 0
             and s.team != source_team
             and _dist(s.x, s.y, x, y) <= cfg["range"]
         ]
@@ -1841,6 +1882,7 @@ class Game:
         shields = [
             s for s in self.ships.values()
             if s.alive and s.shield == "ally" and s.shield_phase == "active"
+            and s.shield_disabled_ticks <= 0
             and s.team == team and s.id != exclude_id
             and _dist(s.x, s.y, x, y) <= (s.shield_range or cfg["range"])
         ]
@@ -1931,6 +1973,8 @@ class Game:
         distance = math.hypot(dx, dy) or 1.0
         px, py = -dy / distance, dx / distance
         heal_total = float(effect.get("explosion_heal_total", 0.0))
+        hp = ms["hp"] * self._rocket_hp_multiplier(ship)
+        shield_disable_ticks = self._drone_rocket_shield_disable_ticks(ship)
         for index, strength in enumerate(strengths):
             lane = (index - (len(strengths) - 1) / 2.0) * lane_offset
             self._missile_id += 1
@@ -1941,12 +1985,14 @@ class Game:
                 dest_x=tgt.x + px * lane, dest_y=tgt.y + py * lane,
                 weapon=ship.weapon,
                 speed=projectile_speed, damage=ms["damage"] * ship.damage_mult * strength,
-                blast=ms["blast"], hp=ms["hp"],
-                max_hp=ms["hp"],
+                blast=ms["blast"], hp=hp,
+                max_hp=hp,
                 suppression_damage=ms.get("suppression", {}).get("damage", 0.0),
                 suppression_blast=ms.get("suppression", {}).get("blast", 0.0),
                 variant=ship.weapon_variant,
                 area_heal_total=heal_total,
+                target_id=tgt.id if isinstance(tgt, Ship) else None,
+                shield_disable_ticks=shield_disable_ticks,
             ))
         self.events.append({"kind": "missile_launch", "from": ship.id,
                             "to": tgt.id, "weapon": ship.weapon})
@@ -2016,6 +2062,22 @@ class Game:
                 self._apply_damage(ship, dmg)
         if ms.weapon == "rocket_launcher" and ms.area_heal_total > 0:
             self._heal_rocket_explosion(ms, source_team)
+        if ms.shield_disable_ticks > 0 and ms.target_id:
+            target = self.ships.get(ms.target_id)
+            if (target is not None and target.alive
+                    and (source_team is None or target.team != source_team)
+                    and _dist(target.x, target.y, ms.dest_x, ms.dest_y) <= ms.blast):
+                target.shield_disabled_ticks = max(
+                    target.shield_disabled_ticks, ms.shield_disable_ticks)
+                target.speed_mult = 1.0
+                self.events.append({
+                    "kind": "shield_disabled",
+                    "from": ms.from_id,
+                    "to": target.id,
+                    "x": round(target.x, 1),
+                    "y": round(target.y, 1),
+                    "duration": round(ms.shield_disable_ticks * TICK_DT, 1),
+                })
 
     def _heal_rocket_explosion(self, ms: Missile, source_team: Optional[int]) -> None:
         """Spread the Light Rocket healing budget over wounded allies in range.
@@ -2310,6 +2372,10 @@ class Game:
                 continue
             if ship.omega_dark_aura_ticks > 0:
                 ship.omega_dark_aura_ticks -= 1
+            if ship.shield_disabled_ticks > 0:
+                ship.shield_disabled_ticks -= 1
+                ship.speed_mult = 1.0
+                continue
             if ship.shield not in SHIELDS:
                 continue
             if ship.shield == "regen":
@@ -2562,14 +2628,15 @@ class Game:
     def _launch_rocket(self, ship: Ship, module: str, x: float, y: float) -> None:
         rcfg = COMBAT_MODULES[module]["rocket"]
         variant = self._combat_module_variant(ship, module)
+        hp = rcfg["hp"] * self._rocket_hp_multiplier(ship)
         self._missile_id += 1
         self.missiles.append(Missile(
             id=self._missile_id, from_id=ship.id,
             x=ship.x, y=ship.y, dest_x=x, dest_y=y,
             weapon=module,
             speed=rcfg["speed"] * self._projectile_speed_multiplier(ship),
-            damage=rcfg["damage"], blast=rcfg["blast"], hp=rcfg["hp"],
-            max_hp=rcfg["hp"],
+            damage=rcfg["damage"], blast=rcfg["blast"], hp=hp,
+            max_hp=hp,
             suppression_damage=rcfg.get("suppression_damage", 0.0),
             suppression_blast=rcfg.get("suppression_blast", 0.0),
             variant=variant,
@@ -2679,6 +2746,8 @@ class Game:
         """Player-activated shield; cooldown starts counting from activation."""
         ship = self.ships.get(ship_id)
         if ship is None or not ship.alive or ship.shield not in SHIELDS:
+            return False
+        if ship.shield_disabled_ticks > 0:
             return False
         if ship.shield in ("regen", "motion"):
             return False  # passive shields: always active, no activation
@@ -2859,6 +2928,7 @@ class Game:
                 ),
                 "shield_hp": round(s.shield_hp, 1),
                 "shield_regen_ticks": round(s.shield_regen_ticks * TICK_DT, 1),
+                "shield_disabled_ticks": round(s.shield_disabled_ticks * TICK_DT, 1),
                 "shield_bypass_pct": round(shield_bypass * 100.0, 1),
                 "shield_bypass_ticks": shield_bypass_ticks,
                 "omega_dark_aura_ticks": round(s.omega_dark_aura_ticks * TICK_DT, 1),
@@ -2943,7 +3013,9 @@ class Game:
                  "hp": round(ms.hp, 1), "max_hp": ms.max_hp,
                  "emp_ticks": ms.emp_ticks,
                  "is_bomb": ms.is_bomb,
-                 "bomb_trigger_ticks": ms.bomb_trigger_ticks}
+                 "bomb_trigger_ticks": ms.bomb_trigger_ticks,
+                 "target_id": ms.target_id,
+                 "shield_disable_ticks": round(ms.shield_disable_ticks * TICK_DT, 1)}
                 for ms in self.missiles
             ],
             "circle": {

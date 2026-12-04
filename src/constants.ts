@@ -219,6 +219,8 @@ export interface VariantEffect {
   deltaSpeedIncrPct?: number;
   deltaDamageIncrPct?: number;
   projectileSpeedIncrPct?: number;
+  rocketHpBoostPct?: number;
+  shieldDisableSeconds?: number;
 }
 
 // 基础效果与变种附加效果叠加。键格式为“基础模组 key:变种”。
@@ -248,6 +250,12 @@ export const VARIANT_EFFECTS: Record<string, VariantEffect> = {
   'delta_rocket:dark': {
     deltaSpeedIncrPct: 700,
     deltaDamageIncrPct: 450,
+  },
+  'rocket:light': {
+    rocketHpBoostPct: 200,
+  },
+  'rocket:dark': {
+    shieldDisableSeconds: 25,
   },
 };
 export function moduleDisplayName(label: string, variant: ModuleVariant): string {

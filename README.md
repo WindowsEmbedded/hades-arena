@@ -83,7 +83,7 @@ npm start                           # 构建前端并启动：Python 服务器 +
 ## 测试
 
 ```bash
-.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元/集成测试（257 个）
+.venv/bin/python3 -m unittest discover -s tests -v   # 服务端单元/集成测试（262 个）
 npm run build                                        # TypeScript 编译
 ```
 
