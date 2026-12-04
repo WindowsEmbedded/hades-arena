@@ -768,6 +768,10 @@ export class GameScreen {
         if (picked && me) {
           const dist = Math.hypot(picked.cx - me.cx, picked.cy - me.cy);
           if (dist <= (COMBAT_MODULES.bond.range || 280)) {
+            if (this.isTeleportClassPrepping(picked)) {
+              this.selHintEl.textContent = '目标正在传送前摇，无法捆绑（ESC 取消）';
+              return;
+            }
             this.send({ type: 'set_bond_target', target_id: picked.id });
             this.bondPicking = false;
             this.updateSelHint();
@@ -1089,10 +1093,21 @@ export class GameScreen {
 
   private handleBondClick(): void {
     const me = this.myShip();
-    if (!me || !me.alive || me.bondPhase !== 'ready') return;
+    if (!me || !me.alive) return;
+    if (me.bondPhase === 'picking') {
+      this.bondPicking = true;
+      this.updateSelHint();
+      return;
+    }
+    if (me.bondPhase !== 'ready') return;
     this.send({ type: 'activate_module', module: 'bond' });
     this.bondPicking = true;
     this.updateSelHint();
+  }
+
+  private isTeleportClassPrepping(ship: RenderShip): boolean {
+    // Leap is intentionally excluded: it only breaks a bond on landing.
+    return ship.teleportPhase === 'prep' || ship.destinyPhase === 'prep';
   }
 
   private handleRocketClick(module: string): void {

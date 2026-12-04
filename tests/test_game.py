@@ -2415,10 +2415,57 @@ class LatestCombatModuleTest(unittest.TestCase):
         g.set_bond_target("1", "2")
         g.activate_module("2", "teleport")
         g.set_teleport_target("2", 500.0, 0.0)
+        self.assertEqual(a.bond_phase, "cooldown")  # breaks when prep starts
+        self.assertIsNone(a.bond_target_id)
         for _ in range(round(5.0 / game.TICK_DT) + 2):
             g.update()
         self.assertEqual(a.bond_phase, "cooldown")
         self.assertIsNone(a.bond_target_id)
+
+    def test_bond_cannot_target_teleport_prep(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], ["teleport"]])
+        a, b = g.ships["1"], g.ships["2"]
+        self.assertTrue(g.activate_module("1", "bond"))
+        self.assertTrue(g.activate_module("2", "teleport"))
+        self.assertTrue(g.set_teleport_target("2", 500.0, 0.0))
+        self.assertEqual(b.teleport_phase, "prep")
+        self.assertFalse(g.set_bond_target("1", "2"))
+        self.assertEqual(a.bond_phase, "picking")  # can choose another target
+        self.assertIsNone(a.bond_target_id)
+        self.assertEqual(a.bond_cd_ticks, 0)
+
+    def test_teleport_picking_can_be_bonded_until_prep(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], ["teleport"]])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "bond")
+        g.activate_module("2", "teleport")
+        self.assertEqual(b.teleport_phase, "picking")
+        self.assertTrue(g.set_bond_target("1", "2"))
+        self.assertEqual(a.bond_phase, "active")
+
+    def test_destiny_prep_breaks_existing_bond(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], ["destiny"]])
+        a, b = g.ships["1"], g.ships["2"]
+        g.activate_module("1", "bond")
+        self.assertTrue(g.set_bond_target("1", "2"))
+        self.assertTrue(g.activate_module("2", "destiny"))
+        self.assertEqual(b.destiny_phase, "prep")
+        self.assertEqual(a.bond_phase, "cooldown")
+        self.assertIsNone(a.bond_target_id)
+
+    def test_bond_cannot_target_destiny_prep(self):
+        g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (100.0, 0.0)],
+                                  [["bond"], ["destiny"]])
+        a, b = g.ships["1"], g.ships["2"]
+        self.assertTrue(g.activate_module("1", "bond"))
+        self.assertTrue(g.activate_module("2", "destiny"))
+        self.assertEqual(b.destiny_phase, "prep")
+        self.assertFalse(g.set_bond_target("1", "2"))
+        self.assertEqual(a.bond_phase, "picking")
+        self.assertEqual(a.bond_cd_ticks, 0)
 
     def test_delta_rocket_launch_and_blast(self):
         g = self.make_module_game(["battery", "battery"], [(0.0, 0.0), (300.0, 0.0)],
@@ -2936,9 +2983,22 @@ class LeapModuleTest(unittest.TestCase):
         g.ships["1"].bond_phase = "active"
         g.ships["1"].bond_target_id = "2"
         self.assertTrue(g.activate_module("1", "leap"))
+        self.assertEqual(g.ships["1"].bond_phase, "active")  # leap prep does not break
         for _ in range(round(10.0 / game.TICK_DT) + 5):
             g.update()
         self.assertNotEqual(g.ships["1"].bond_phase, "active")
+
+    def test_bond_can_target_ship_during_leap_prep(self):
+        g = self.make_leap_game(["battery", "battery"], [(0.0, 0.0), (800.0, 0.0)],
+                                [["leap"], ["bond"]], drones=[["rocket"], []])
+        g.activate_drone("1", "rocket", 500.0, 0.0)
+        for _ in range(round(32.0 / game.TICK_DT) + 5):
+            g.update()
+        self.assertTrue(g.activate_module("1", "leap"))
+        g.ships["2"].x, g.ships["2"].y = 100.0, 0.0
+        self.assertTrue(g.activate_module("2", "bond"))
+        self.assertTrue(g.set_bond_target("2", "1"))
+        self.assertEqual(g.ships["2"].bond_phase, "active")
 
 
 class VariantModuleTest(unittest.TestCase):

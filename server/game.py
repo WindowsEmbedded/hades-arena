@@ -1331,6 +1331,14 @@ class Game:
                 s.bond_phase = "cooldown"
                 s.bond_target_id = None
 
+    def _is_teleport_class_prep(self, ship: Ship) -> bool:
+        """True while a ship is charging a module that relocates it.
+
+        Teleport and Destiny both move the ship after their wind-up. Leap also
+        relocates a ship, but is intentionally excluded from this rule.
+        """
+        return ship.teleport_phase == "prep" or ship.destiny_phase == "prep"
+
     def _move(self, ship: Ship, dt: float) -> None:
         if (ship.emp_ticks > 0 or ship.fortify_ticks > 0
                 or ship.teleport_phase == "prep" or ship.destiny_phase == "prep"
@@ -2408,6 +2416,8 @@ class Game:
             ship.destiny_cd_ticks = round(cfg["recharge"] / TICK_DT)
             ship.waypoints = []
             ship.speed = 0.0
+            # A bond cannot hold a ship through a teleport-class wind-up.
+            self._break_bonds(ship)
             return True
         if module == "leap":
             if ship.leap_phase != "ready":
@@ -2476,6 +2486,8 @@ class Game:
         if ship.bond_phase != "picking":
             return False
         if tgt.team == ship.team or _dist(ship.x, ship.y, tgt.x, tgt.y) > COMBAT_MODULES["bond"]["range"]:
+            return False
+        if self._is_teleport_class_prep(tgt):
             return False
         # using Bond on the original ship breaks that link (break-free)
         if tgt.bond_phase == "active" and tgt.bond_target_id == ship.id:
@@ -2595,6 +2607,9 @@ class Game:
         ship.teleport_target = (x, y)
         ship.waypoints = []  # the old route becomes invalid
         ship.speed = 0.0
+        # Break an existing bond as soon as the wind-up starts, not only when
+        # the ship finally lands.
+        self._break_bonds(ship)
         return True
 
     def cancel_teleport(self, ship_id: str) -> bool:
