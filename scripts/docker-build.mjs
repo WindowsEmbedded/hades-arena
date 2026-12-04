@@ -70,7 +70,7 @@ const dockerArgs = [
   '--env', 'WINEARCH=win64',
   '--env', 'WINEDEBUG=-all',
   '--env', 'WINEDLLOVERRIDES=mscoree,mshtml=',
-  '--env', 'CI=true',
+  '--env', 'CSC_IDENTITY_AUTO_DISCOVERY=false',
   '--env', `ELECTRON_MIRROR=${process.env.ELECTRON_MIRROR || 'https://npmmirror.com/mirrors/electron/'}`,
   '--env', `ELECTRON_BUILDER_BINARIES_MIRROR=${process.env.ELECTRON_BUILDER_BINARIES_MIRROR || 'https://npmmirror.com/mirrors/electron-builder-binaries/'}`,
   '--volume', `${root}:/workspace`,
