@@ -77,6 +77,32 @@
     .tag { margin-left: auto; font-size: 11px; color: #8294b8; }
     .tag.host { color: #f5c86b; }
     #hostControls { display: none; }
+    #roomBrowser, #roomView { margin-top: 12px; }
+    #roomBrowser[hidden], #roomView[hidden], #roomSearchModal[hidden] { display: none; }
+    .roomTools { display: flex; gap: 8px; margin-bottom: 10px; }
+    .roomTools input { min-width: 0; flex: 1; padding: var(--lobby-pad-input) 10px; border-radius: 6px; border: 1px solid #2d3c5e; background: #0e1526; color: #dbe4f3; font-size: var(--lobby-fs-input); }
+    .roomTools button { width: auto; flex: 0 0 auto; }
+    #roomList { display: flex; flex-direction: column; gap: 8px; max-height: 34vh; overflow-y: auto; }
+    .roomCard {
+      display: flex; align-items: center; gap: 10px; padding: 9px 10px;
+      background: #0e1526; border: 1px solid #2d3c5e; border-radius: 8px;
+      font-size: var(--lobby-fs-list);
+    }
+    .roomCardMain { min-width: 0; flex: 1; }
+    .roomCardTitle { color: #eaf2fb; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .roomCardMeta { color: #8294b8; font-size: 11px; margin-top: 3px; }
+    .roomCard button { width: auto; min-width: 68px; padding: 6px 10px; }
+    #roomViewTitle { color: #eaf2fb; font-weight: 700; margin-bottom: 8px; }
+    #roomsCounter { color: #8294b8; font-size: 11px; margin-bottom: 8px; }
+    #leaveRoomBtn { margin: 10px 0 4px; }
+    #roomSearchModal {
+      position: fixed; inset: 0; z-index: 20; display: flex; align-items: center; justify-content: center;
+      background: rgba(5,8,18,.82); padding: 16px;
+    }
+    #roomSearchModal .modalCard { width: min(420px, 100%); background: #131a2e; border: 1px solid #3d6f8f; border-radius: 12px; padding: 20px; }
+    #roomSearchModal h2 { font-size: 18px; margin-bottom: 10px; }
+    #roomSearchSummary { color: #cfe4f5; line-height: 1.8; margin-bottom: 14px; white-space: pre-line; }
+    #roomSearchConfirm { margin-top: 8px; }
     #game { width: 100%; height: 100%; position: relative; display: none; }
     #game canvas { display: block; width: 100%; height: 100%; touch-action: none; -webkit-user-select: none; user-select: none; }
     #hud .mbtn {
@@ -323,29 +349,53 @@
         <div id="slotTitle"></div>
         <div id="moduleStripWrap"><div id="moduleStrip"></div></div>
       </div>
-      <button id="connectBtn">连接</button>
-      <button id="spectateBtn" class="secondary" type="button">观战（满员开局时）</button>
+      <button id="connectBtn">连接服务器</button>
       <div id="status"></div>
-      <div id="hostControls">
-        <div class="field">
-          <label>目标人数（2–8）</label>
-          <select id="targetCount"></select>
+      <div id="roomBrowser" hidden>
+        <div class="roomTools">
+          <input id="roomNameInput" placeholder="房间名（可留空）" maxlength="24">
+          <button id="createRoomBtn" type="button">创建房间</button>
         </div>
-        <div class="field">
-          <label>冥犬</label>
-          <select id="cerberusLevel"></select>
+        <div class="roomTools">
+          <input id="roomNoSearch" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" placeholder="输入 6 位房间号">
+          <button id="searchRoomBtn" class="secondary" type="button">搜索房间</button>
+          <button id="refreshRoomsBtn" class="secondary" type="button">刷新</button>
         </div>
-        <div class="field">
-          <label>AI 数量</label>
-          <select id="aiCount"></select>
-          <button id="aiTemplateBtn" class="secondary" type="button">编辑 AI 共享模组</button>
-          <div id="aiInfo" class="sub"></div>
-        </div>
-        <button id="startBtn">开始对战</button>
+        <div id="roomsCounter"></div>
+        <div id="roomList"></div>
       </div>
-      <ul id="playerList"></ul>
+      <div id="roomView" hidden>
+        <div id="roomViewTitle"></div>
+        <div id="hostControls">
+          <div class="field">
+            <label>目标人数（2–8）</label>
+            <select id="targetCount"></select>
+          </div>
+          <div class="field">
+            <label>冥犬</label>
+            <select id="cerberusLevel"></select>
+          </div>
+          <div class="field">
+            <label>AI 数量</label>
+            <select id="aiCount"></select>
+            <button id="aiTemplateBtn" class="secondary" type="button">编辑 AI 共享模组</button>
+            <div id="aiInfo" class="sub"></div>
+          </div>
+          <button id="startBtn">开始对战</button>
+        </div>
+        <ul id="playerList"></ul>
+        <button id="leaveRoomBtn" class="secondary" type="button">离开房间</button>
+      </div>
       <button id="testWindowBtn" class="secondary">+ 本地测试窗口</button>
       <div id="hint">拖拽/F2 选择目的地（F2 确认）· 航行中拖拽或单击追加（免确认）· ESC/F3 取消 · F1 选中目标详情· 滚轮缩放 · 左键拖空白平移 · 蓝圈=当前圈 · 红色区域=下次将缩掉的范围</div>
+    </div>
+    <div id="roomSearchModal" hidden>
+      <div class="modalCard">
+        <h2>房间搜索结果</h2>
+        <div id="roomSearchSummary"></div>
+        <button id="roomSearchConfirm" type="button">加入</button>
+        <button id="roomSearchCancel" class="secondary" type="button">取消</button>
+      </div>
     </div>
   </div>
 

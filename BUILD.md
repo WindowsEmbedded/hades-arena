@@ -88,5 +88,7 @@ npm run docker:toolchain
 ## 运行方式
 
 - 服务端二进制：`./dist/server/hades-arena-server`（可设环境变量 `PORT`，默认 8765）。
+- 房间上限配置：项目根目录 `server-config.json`，默认 `{"max_rooms": 10}`；打包后可将同名文件放在服务器可执行文件旁覆盖内置配置。
+- 未开局房间闲置 15 分钟后自动销毁；对局结束后房间立即关闭，客户端返回房间列表。
 - 浏览器/手机：打开 `http://<服务器IP>:8765`。
 - 桌面客户端：运行 AppImage / exe，连接 `ws://<服务器IP>:8765`。

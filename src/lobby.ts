@@ -11,8 +11,26 @@ function $<T extends HTMLElement>(doc: Document, id: string): T {
   return el as T;
 }
 
+export interface RoomSummary {
+  room_no: number;
+  name: string;
+  status: string;
+  player_count: number;
+  human_count: number;
+  target_count: number;
+  spectator_count: number;
+  host_name: string;
+}
+
+export interface RoomListState {
+  max_rooms: number;
+  rooms: RoomSummary[];
+}
+
 interface LobbyState {
   type: string;
+  room_no?: number;
+  room_name?: string;
   status: string;
   target_count: number;
   cerberus_level?: string;
@@ -70,7 +88,11 @@ export class Lobby {
   private onShieldChange?: (shield: string, variant: ModuleVariant) => void;
   private onModuleChange?: (slot: number, module: string, variant: ModuleVariant) => void;
   private onDroneChange?: (slot: number, module: string, variant: ModuleVariant) => void;
-  private onSpectate?: (url: string, name: string) => void;
+  private onCreateRoom?: (name: string, loadout: LobbyLoadout) => void;
+  private onJoinRoom?: (roomNo: number, loadout: LobbyLoadout) => void;
+  private onSearchRoom?: (roomNo: number) => void;
+  private onRefreshRooms?: () => void;
+  private onLeaveRoom?: () => void;
 
   private readonly doc: Document;
   private serverAddr: HTMLInputElement;
@@ -80,8 +102,22 @@ export class Lobby {
   private moduleStripWrap: HTMLDivElement;
   private moduleStrip: HTMLDivElement;
   private connectBtn: HTMLButtonElement;
-  private spectateBtn: HTMLButtonElement;
   private statusEl: HTMLDivElement;
+  private roomBrowser: HTMLDivElement;
+  private roomView: HTMLDivElement;
+  private roomList: HTMLDivElement;
+  private roomsCounter: HTMLDivElement;
+  private roomNameInput: HTMLInputElement;
+  private roomNoSearch: HTMLInputElement;
+  private createRoomBtn: HTMLButtonElement;
+  private searchRoomBtn: HTMLButtonElement;
+  private refreshRoomsBtn: HTMLButtonElement;
+  private roomViewTitle: HTMLDivElement;
+  private leaveRoomBtn: HTMLButtonElement;
+  private roomSearchModal: HTMLDivElement;
+  private roomSearchSummary: HTMLDivElement;
+  private roomSearchConfirm: HTMLButtonElement;
+  private roomSearchCancel: HTMLButtonElement;
   private hostControls: HTMLDivElement;
   private targetCount: HTMLSelectElement;
   private cerberusLevel: HTMLSelectElement;
@@ -92,6 +128,11 @@ export class Lobby {
   private playerList: HTMLUListElement;
   private testWindowBtn: HTMLButtonElement;
   private myId = 0;
+  private connected = false;
+  private currentRoomNo = 0;
+  private maxRooms = 0;
+  private roomCount = 0;
+  private searchedRoom: RoomSummary | null = null;
 
   private slots: SlotDef[] = [
     { kind: 'weapon', index: 0, label: '武器' },
@@ -137,7 +178,11 @@ export class Lobby {
     onShieldChange?: (shield: string, variant: ModuleVariant) => void;
     onModuleChange?: (slot: number, module: string, variant: ModuleVariant) => void;
     onDroneChange?: (slot: number, module: string, variant: ModuleVariant) => void;
-    onSpectate?: (url: string, name: string) => void;
+    onCreateRoom?: (name: string, loadout: LobbyLoadout) => void;
+    onJoinRoom?: (roomNo: number, loadout: LobbyLoadout) => void;
+    onSearchRoom?: (roomNo: number) => void;
+    onRefreshRooms?: () => void;
+    onLeaveRoom?: () => void;
   }) {
     this.doc = doc;
     this.serverAddr = $(doc, 'serverAddr');
@@ -147,8 +192,22 @@ export class Lobby {
     this.moduleStripWrap = $(doc, 'moduleStripWrap');
     this.moduleStrip = $(doc, 'moduleStrip');
     this.connectBtn = $(doc, 'connectBtn');
-    this.spectateBtn = $(doc, 'spectateBtn');
     this.statusEl = $(doc, 'status');
+    this.roomBrowser = $(doc, 'roomBrowser');
+    this.roomView = $(doc, 'roomView');
+    this.roomList = $(doc, 'roomList');
+    this.roomsCounter = $(doc, 'roomsCounter');
+    this.roomNameInput = $(doc, 'roomNameInput');
+    this.roomNoSearch = $(doc, 'roomNoSearch');
+    this.createRoomBtn = $(doc, 'createRoomBtn');
+    this.searchRoomBtn = $(doc, 'searchRoomBtn');
+    this.refreshRoomsBtn = $(doc, 'refreshRoomsBtn');
+    this.roomViewTitle = $(doc, 'roomViewTitle');
+    this.leaveRoomBtn = $(doc, 'leaveRoomBtn');
+    this.roomSearchModal = $(doc, 'roomSearchModal');
+    this.roomSearchSummary = $(doc, 'roomSearchSummary');
+    this.roomSearchConfirm = $(doc, 'roomSearchConfirm');
+    this.roomSearchCancel = $(doc, 'roomSearchCancel');
     this.hostControls = $(doc, 'hostControls');
     this.targetCount = $(doc, 'targetCount');
     this.cerberusLevel = $(doc, 'cerberusLevel');
@@ -168,7 +227,11 @@ export class Lobby {
     this.onShieldChange = opts.onShieldChange;
     this.onModuleChange = opts.onModuleChange;
     this.onDroneChange = opts.onDroneChange;
-    this.onSpectate = opts.onSpectate;
+    this.onCreateRoom = opts.onCreateRoom;
+    this.onJoinRoom = opts.onJoinRoom;
+    this.onSearchRoom = opts.onSearchRoom;
+    this.onRefreshRooms = opts.onRefreshRooms;
+    this.onLeaveRoom = opts.onLeaveRoom;
 
     if (opts.defaultWeapon && (WEAPON_KEYS as string[]).includes(opts.defaultWeapon)
         && !WEAPONS[opts.defaultWeapon as WeaponKey]?.hidden) {
@@ -202,15 +265,36 @@ export class Lobby {
       const name = this.playerName.value.trim() || '玩家';
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '连接中…';
+      this.roomBrowser.hidden = true;
+      this.roomView.hidden = true;
       this.onConnectClick?.(url, name, this.loadout());
     });
 
-    this.spectateBtn.addEventListener('click', () => {
-      const url = this.serverAddr.value.trim() || 'ws://localhost:8765';
-      const name = this.playerName.value.trim() || '玩家';
-      this.spectateBtn.disabled = true;
-      this.statusEl.textContent = '观战连接中…';
-      this.onSpectate?.(url, name);
+    this.createRoomBtn.addEventListener('click', () => {
+      this.onCreateRoom?.(this.roomNameInput.value.trim(), this.loadout());
+    });
+    this.refreshRoomsBtn.addEventListener('click', () => this.onRefreshRooms?.());
+    this.roomNoSearch.addEventListener('input', () => {
+      this.roomNoSearch.value = this.roomNoSearch.value.replace(/\D/g, '').slice(0, 6);
+    });
+    this.searchRoomBtn.addEventListener('click', () => this.searchRoom());
+    this.roomNoSearch.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') this.searchRoom();
+    });
+    this.roomSearchCancel.addEventListener('click', () => this.closeSearch());
+    this.roomSearchConfirm.addEventListener('click', () => {
+      const room = this.searchedRoom;
+      if (!room) return;
+      this.closeSearch();
+      this.onJoinRoom?.(room.room_no, this.loadout());
+    });
+    this.roomSearchModal.addEventListener('click', (ev) => {
+      if (ev.target === this.roomSearchModal) this.closeSearch();
+    });
+    this.leaveRoomBtn.addEventListener('click', () => {
+      this.statusEl.textContent = '正在离开房间…';
+      this.onLeaveRoom?.();
+      this.showRoomBrowser();
     });
 
     this.startBtn.addEventListener('click', () => {
@@ -240,6 +324,8 @@ export class Lobby {
     if (opts.autojoin) {
       this.connectBtn.disabled = true;
       this.statusEl.textContent = '自动连接中…';
+      this.roomBrowser.hidden = true;
+      this.roomView.hidden = true;
       this.onConnectClick?.(this.serverAddr.value.trim(), this.playerName.value.trim(),
                              this.loadout());
     }
@@ -247,6 +333,139 @@ export class Lobby {
 
   setMyId(id: number): void {
     this.myId = id;
+  }
+
+  playerNameValue(): string {
+    return this.playerName.value.trim() || '玩家';
+  }
+
+  setConnected(connected: boolean): void {
+    this.connected = connected;
+    this.connectBtn.disabled = connected;
+    this.connectBtn.textContent = connected ? '已连接' : '连接服务器';
+    if (!connected) {
+      this.currentRoomNo = 0;
+      this.roomBrowser.hidden = true;
+      this.roomView.hidden = true;
+      this.closeSearch();
+      return;
+    }
+    this.showRoomBrowser();
+  }
+
+  enterRoom(roomNo: number, roomName: string): void {
+    this.currentRoomNo = roomNo;
+    this.roomBrowser.hidden = true;
+    this.roomView.hidden = false;
+    this.roomViewTitle.textContent = `${roomName} · #${roomNo}`;
+    this.closeSearch();
+  }
+
+  showRoomBrowser(message = ''): void {
+    this.currentRoomNo = 0;
+    this.roomBrowser.hidden = !this.connected;
+    this.roomView.hidden = true;
+    this.roomViewTitle.textContent = '';
+    this.playerList.replaceChildren();
+    this.editingAI = false;
+    this.closeSearch();
+    if (message) this.statusEl.textContent = message;
+  }
+
+  renderRoomList(state: RoomListState): void {
+    this.maxRooms = state.max_rooms;
+    this.roomCount = state.rooms.length;
+    this.roomsCounter.textContent = `房间 ${this.roomCount}/${this.maxRooms}`;
+    this.createRoomBtn.disabled = this.roomCount >= this.maxRooms;
+    this.createRoomBtn.title = this.createRoomBtn.disabled ? '服务器房间数已达上限' : '';
+    if (!this.roomSearchModal.hidden && this.searchedRoom) {
+      const updated = state.rooms.find((room) => room.room_no === this.searchedRoom?.room_no);
+      if (updated) this.showSearchResult(updated);
+      else {
+        this.closeSearch();
+        this.statusEl.textContent = '该房间已关闭';
+      }
+    }
+    this.roomList.replaceChildren();
+    if (!state.rooms.length) {
+      const empty = this.doc.createElement('div');
+      empty.className = 'sub';
+      empty.textContent = '暂无房间，请创建一个房间';
+      this.roomList.appendChild(empty);
+      return;
+    }
+    for (const room of state.rooms) {
+      const card = this.doc.createElement('div');
+      card.className = 'roomCard';
+      const main = this.doc.createElement('div');
+      main.className = 'roomCardMain';
+      const title = this.doc.createElement('div');
+      title.className = 'roomCardTitle';
+      title.textContent = `${room.name} · #${room.room_no}`;
+      const meta = this.doc.createElement('div');
+      meta.className = 'roomCardMeta';
+      const status = room.status === 'playing' ? '对战中' : room.status === 'waiting' ? '等待开始' : '准备中';
+      const host = room.host_name ? ` · 房主 ${room.host_name}` : '';
+      meta.textContent = `${status} · ${room.player_count}/${room.target_count} 人 · 观战 ${room.spectator_count}${host}`;
+      main.appendChild(title);
+      main.appendChild(meta);
+      const action = this.doc.createElement('button');
+      action.type = 'button';
+      if (room.status === 'playing') {
+        action.textContent = '观战';
+      } else if (room.player_count >= room.target_count) {
+        action.textContent = '已满';
+        action.disabled = true;
+      } else {
+        action.textContent = '加入';
+      }
+      if (!action.disabled) {
+        action.addEventListener('click', () => this.onJoinRoom?.(room.room_no, this.loadout()));
+      }
+      card.appendChild(main);
+      card.appendChild(action);
+      this.roomList.appendChild(card);
+    }
+  }
+
+  showSearchResult(room: RoomSummary): void {
+    this.searchedRoom = room;
+    const status = room.status === 'playing' ? '对战中（将观战）'
+      : room.status === 'waiting' ? '等待开始' : '准备中';
+    this.roomSearchSummary.textContent =
+      `${room.name} · #${room.room_no}\n`
+      + `状态：${status}\n`
+      + `玩家：${room.player_count}/${room.target_count} · 观战：${room.spectator_count}\n`
+      + `房主：${room.host_name || '无'}`;
+    const full = room.status !== 'playing' && room.player_count >= room.target_count;
+    this.roomSearchConfirm.textContent = room.status === 'playing' ? '确认观战' : '确认加入';
+    this.roomSearchConfirm.disabled = full;
+    this.roomSearchModal.hidden = false;
+  }
+
+  closeSearch(): void {
+    this.searchedRoom = null;
+    this.roomSearchModal.hidden = true;
+    this.searchRoomBtn.disabled = false;
+  }
+
+  private searchRoom(): void {
+    const value = this.roomNoSearch.value.trim();
+    if (!/^\d{6}$/.test(value)) {
+      this.statusEl.textContent = '请输入 6 位数字房间号';
+      return;
+    }
+    this.searchRoomBtn.disabled = true;
+    this.statusEl.textContent = '搜索房间中…';
+    this.onSearchRoom?.(Number(value));
+  }
+
+  showError(message: string, code = ''): void {
+    this.statusEl.textContent = message;
+    if (code === 'room_not_found') {
+      this.closeSearch();
+      this.onRefreshRooms?.();
+    }
   }
 
   private loadout(): LobbyLoadout {
@@ -580,6 +799,9 @@ export class Lobby {
   }
 
   render(state: LobbyState): void {
+    if (state.room_no) {
+      this.enterRoom(state.room_no, state.room_name || `房间 ${state.room_no}`);
+    }
     this.playerList.replaceChildren();
     for (const p of state.players) {
       const li = document.createElement('li');
@@ -663,7 +885,8 @@ export class Lobby {
 
   setConnecting(connecting: boolean): void {
     this.connectBtn.disabled = connecting;
-    this.spectateBtn.disabled = connecting;
+    this.searchRoomBtn.disabled = connecting;
+    this.refreshRoomsBtn.disabled = connecting;
   }
 
   hide(): void {

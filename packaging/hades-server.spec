@@ -10,6 +10,7 @@ a = Analysis(
     pathex=[str(ROOT)],
     binaries=[],
     datas=[
+        (str(ROOT / "server-config.json"), "."),
         (str(ROOT / "index.html"), "."),
         (str(ROOT / "manifest.webmanifest"), "."),
         (str(ROOT / "out"), "out"),

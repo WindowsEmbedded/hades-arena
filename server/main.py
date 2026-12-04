@@ -1,4 +1,4 @@
-"""WebSocket lobby + authoritative game loop for Hades Arena."""
+"""WebSocket room server and authoritative game loops for Hades Arena."""
 from __future__ import annotations
 
 import asyncio
@@ -6,7 +6,9 @@ import json
 import mimetypes
 import os
 import posixpath
+import random
 import sys
+import time
 import traceback
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -20,14 +22,41 @@ import game
 from player_ai import AIController
 
 PORT = int(os.environ.get("PORT", "8765"))
-SPECTATOR_LIMIT = 20  # 观战人数上限
+SPECTATOR_LIMIT = 20
+ROOM_IDLE_TIMEOUT = 15 * 60
+ROOM_CLEANUP_INTERVAL = 30.0
+DEFAULT_MAX_ROOMS = 10
+CONFIG_NAME = "server-config.json"
 
 
 if getattr(sys, "frozen", False):
-    # PyInstaller onefile: web assets are extracted next to the bundled code
     ROOT = Path(getattr(sys, "_MEIPASS"))
 else:
     ROOT = Path(__file__).resolve().parent.parent
+
+
+def _config_candidates() -> list[Path]:
+    if getattr(sys, "frozen", False):
+        return [Path(sys.executable).resolve().parent / CONFIG_NAME, ROOT / CONFIG_NAME]
+    return [ROOT / CONFIG_NAME]
+
+
+def load_server_config(path: Optional[Path] = None) -> Dict[str, int]:
+    """Load the editable server config, falling back only when it is absent."""
+    if path is None:
+        path = next((p for p in _config_candidates() if p.is_file()), None)
+    elif not path.is_file():
+        path = None
+    if path is None:
+        return {"max_rooms": DEFAULT_MAX_ROOMS}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"无法读取服务器配置 {path}: {exc}") from exc
+    value = data.get("max_rooms") if isinstance(data, dict) else None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise RuntimeError(f"服务器配置 {path} 中 max_rooms 必须是正整数")
+    return {"max_rooms": value}
 
 
 def _static_response(path: str) -> Optional[Response]:
@@ -53,7 +82,7 @@ def _static_response(path: str) -> Optional[Response]:
 
 
 async def process_request(_connection, request) -> Optional[Response]:
-    """Websocket upgrades pass through; everything else is served as static files."""
+    """WebSocket upgrades pass through; everything else is served as static files."""
     if (request.headers.get("Upgrade") or "").lower() == "websocket":
         return None
     return _static_response(request.path)
@@ -70,18 +99,24 @@ class Player:
         self.ship_id: Optional[str] = None
         self.shield = "none"
         self.shield_variant = "none"
-        self.combat_modules: list = ["", "", "", ""]  # 4 combat module slots
-        self.combat_module_variants: list = ["none", "none", "none", "none"]
-        self.drone_modules: list = ["", ""]  # 2 drone module slots
-        self.drone_module_variants: list = ["none", "none"]
-        self.spectator = False  # 观战者：不占玩家名额、无 ship_id
+        self.combat_modules: list[str] = ["", "", "", ""]
+        self.combat_module_variants: list[str] = ["none", "none", "none", "none"]
+        self.drone_modules: list[str] = ["", ""]
+        self.drone_module_variants: list[str] = ["none", "none"]
+        self.spectator = False
         self.is_ai = False
 
 
 class Room:
-    def __init__(self) -> None:
+    def __init__(self, number: int, name: str, idle_timeout: float) -> None:
+        self.number = number
+        self.name = name
+        self.idle_timeout = idle_timeout
+        self.created_at = time.monotonic()
+        self.last_activity = self.created_at
+        self.closed = False
         self.players: Dict[Any, Player] = {}
-        self.spectators: Dict[Any, Player] = {}  # 观战者连接（满员开局后加入）
+        self.spectators: Dict[Any, Player] = {}
         self.ai_players: list[Player] = []
         self.ai_controllers: list[AIController] = []
         self.ai_count = 0
@@ -102,8 +137,58 @@ class Room:
         self.queue: asyncio.Queue = asyncio.Queue()
         self.loop_task: Optional[asyncio.Task] = None
 
+    def touch(self) -> None:
+        self.last_activity = time.monotonic()
 
-room = Room()
+
+class ClientSession:
+    def __init__(self, ws) -> None:
+        self.ws = ws
+        self.room: Optional[Room] = None
+        self.player: Optional[Player] = None
+
+
+class RoomManager:
+    def __init__(self, max_rooms: int, idle_timeout: float = ROOM_IDLE_TIMEOUT,
+                 rng: Optional[random.Random] = None) -> None:
+        self.max_rooms = max_rooms
+        self.idle_timeout = idle_timeout
+        self.rooms: Dict[int, Room] = {}
+        self.rng = rng or random.SystemRandom()
+
+    def _new_room_number(self) -> int:
+        while True:
+            number = self.rng.randint(100000, 999999)
+            if number not in self.rooms:
+                return number
+
+    def create_room(self, name: str = "") -> Optional[Room]:
+        if len(self.rooms) >= self.max_rooms:
+            return None
+        number = self._new_room_number()
+        clean_name = name.strip()[:24] or f"房间 {number}"
+        room = Room(number, clean_name, self.idle_timeout)
+        self.rooms[number] = room
+        return room
+
+    def get_room(self, number: int) -> Optional[Room]:
+        return self.rooms.get(number)
+
+    def remove_room(self, room: Room) -> None:
+        self.rooms.pop(room.number, None)
+        room.closed = True
+
+    def expire_idle(self, now: Optional[float] = None) -> list[Room]:
+        now = time.monotonic() if now is None else now
+        return [
+            room for room in self.rooms.values()
+            if room.status != "playing" and now - room.last_activity >= room.idle_timeout
+        ]
+
+
+server_config = load_server_config()
+room_manager = RoomManager(server_config["max_rooms"])
+sessions: Dict[Any, ClientSession] = {}
 
 
 def _normalize_weapon(weapon: Any) -> str:
@@ -185,16 +270,15 @@ def _apply_loadout(player: Player, loadout: Dict[str, Any]) -> None:
     player.drone_module_variants = list(loadout["drone_module_variants"])
 
 
-def _all_players() -> list[Player]:
+def _all_players(room: Room) -> list[Player]:
     return [*room.players.values(), *room.ai_players]
 
 
-def _ai_difficulty() -> str:
+def _ai_difficulty(room: Room) -> str:
     return "high" if room.cerberus_level == "off" else room.cerberus_level
 
 
-def _sync_ai_players() -> None:
-    """Resize persistent lobby AI records and apply the shared template."""
+def _sync_ai_players(room: Room) -> None:
     max_ai = max(0, room.target_count - len(room.players))
     room.ai_count = max(0, min(room.ai_count, max_ai))
     while len(room.ai_players) > room.ai_count:
@@ -209,13 +293,55 @@ def _sync_ai_players() -> None:
         _apply_loadout(ai, room.ai_template)
 
 
+def _host_player(room: Room) -> Optional[Player]:
+    return room.players.get(room.host_ws) if room.host_ws is not None else None
+
+
+def _room_summary(room: Room) -> Dict[str, Any]:
+    host = _host_player(room)
+    players = _all_players(room)
+    return {
+        "room_no": room.number,
+        "name": room.name,
+        "status": room.status,
+        "player_count": len(players),
+        "human_count": len(room.players),
+        "target_count": room.target_count,
+        "spectator_count": len(room.spectators),
+        "host_name": host.name if host else "",
+    }
+
+
+def _room_list_payload() -> Dict[str, Any]:
+    return {
+        "type": "room_list",
+        "max_rooms": room_manager.max_rooms,
+        "rooms": [_room_summary(room) for room in room_manager.rooms.values()],
+    }
+
+
 async def _send(ws, obj: Dict[str, Any]) -> None:
     await ws.send(json.dumps(obj, ensure_ascii=False))
 
 
-async def broadcast(obj: Dict[str, Any]) -> None:
+async def _send_error(ws, message: str, code: str = "room_error") -> None:
+    await _send(ws, {"type": "error", "code": code, "message": message})
+
+
+async def broadcast_room_list() -> None:
+    payload = _room_list_payload()
+    for session in list(sessions.values()):
+        if session.room is not None:
+            continue
+        try:
+            await _send(session.ws, payload)
+        except Exception:
+            pass
+
+
+async def broadcast(room: Room, obj: Dict[str, Any]) -> None:
     dead = []
-    for ws, _player in list(room.players.items()) + list(room.spectators.items()):
+    for ws in list(room.players) + list(room.spectators):
         try:
             await _send(ws, obj)
         except Exception:
@@ -225,16 +351,18 @@ async def broadcast(obj: Dict[str, Any]) -> None:
         room.spectators.pop(ws, None)
 
 
-def lobby_payload() -> Dict[str, Any]:
-    host_player = room.players.get(room.host_ws) if room.host_ws is not None else None
+def lobby_payload(room: Room) -> Dict[str, Any]:
+    host_player = _host_player(room)
     return {
         "type": "lobby_state",
+        "room_no": room.number,
+        "room_name": room.name,
         "status": room.status,
         "target_count": room.target_count,
         "cerberus_level": room.cerberus_level,
         "ai_count": room.ai_count,
         "ai_template": room.ai_template,
-        "ai_difficulty": _ai_difficulty(),
+        "ai_difficulty": _ai_difficulty(room),
         "host_id": host_player.id if host_player is not None else None,
         "spectator_count": len(room.spectators),
         "players": [
@@ -252,17 +380,18 @@ def lobby_payload() -> Dict[str, Any]:
                 "host": p.host,
                 "is_ai": p.is_ai,
             }
-            for p in _all_players()
+            for p in _all_players(room)
         ],
     }
 
 
-async def broadcast_lobby() -> None:
-    await broadcast(lobby_payload())
+async def broadcast_lobby(room: Room) -> None:
+    if not room.closed:
+        await broadcast(room, lobby_payload(room))
 
 
-async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) -> None:
-    """给单个连接补发对局开始消息（观战者在开局后加入时使用）。"""
+async def _send_game_start(room: Room, ws, ship_id: Optional[str],
+                           spectator: bool = False) -> None:
     g = room.game
     if g is None:
         return
@@ -290,30 +419,33 @@ async def _send_game_start(ws, ship_id: Optional[str], spectator: bool = False) 
     })
 
 
-def start_game() -> None:
-    _sync_ai_players()
-    players = _all_players()
+def start_game(room: Room) -> None:
+    if room.closed or room.status == "playing":
+        return
+    _sync_ai_players(room)
+    players = _all_players(room)
     room.game = game.Game(players, cerberus_level=room.cerberus_level)
     for p in players:
         p.ship_id = str(p.id)
         p.host = (p.ws == room.host_ws)
     room.ai_controllers = [
-        AIController(room.game, ai.ship_id, _ai_difficulty())
+        AIController(room.game, ai.ship_id, _ai_difficulty(room))
         for ai in room.ai_players if ai.ship_id
     ]
     room.status = "playing"
-    room.loop_task = asyncio.create_task(game_loop())
+    room.touch()
+    room.loop_task = asyncio.create_task(game_loop(room))
 
 
-async def game_loop() -> None:
+async def game_loop(room: Room) -> None:
     g = room.game
     assert g is not None
+    completed = False
     try:
         for p in room.players.values():
-            await _send_game_start(p.ws, p.ship_id, spectator=False)
-        # 留在对局的观战者：下一局开赛时同样收到 game_start（前端复用画面继续观看）
+            await _send_game_start(room, p.ws, p.ship_id, spectator=False)
         for ws in list(room.spectators):
-            await _send_game_start(ws, None, spectator=True)
+            await _send_game_start(room, ws, None, spectator=True)
         while not g.over:
             while not room.queue.empty():
                 player, msg = room.queue.get_nowait()
@@ -374,111 +506,267 @@ async def game_loop() -> None:
             for controller in room.ai_controllers:
                 controller.step()
             g.update(game.TICK_DT)
-            await broadcast({"type": "state", **g.snapshot()})
+            await broadcast(room, {"type": "state", **g.snapshot()})
             if not room.players and not room.spectators:
-                break  # 玩家全部退出后，观战者仍在则继续推进到对局结束
+                break
             await asyncio.sleep(game.TICK_DT)
-        await broadcast({"type": "game_over", "ranking": g.ranking})
+        await broadcast(room, {"type": "game_over", "ranking": g.ranking})
+        completed = True
     except Exception:
         traceback.print_exc()
     finally:
         room.game = None
-        # 观战连接跨局保留：选择「留在对局」的观战者可在下一局继续观看；
-        # 连接断开时由 on_disconnect 清理。
         for p in room.players.values():
             p.ship_id = None
-        for ai in room.ai_players:
-            ai.ship_id = None
         room.ai_controllers = []
-        room.status = "lobby"
-        room.target_count = 5
-        room.cerberus_level = "off"
-        _sync_ai_players()
-        await broadcast_lobby()
+        await destroy_room(room, "match_finished" if completed else "match_error")
+
+
+def _promote_host(room: Room) -> None:
+    for p in room.players.values():
+        p.host = False
+    room.host_ws = next(iter(room.players), None)
+    host = room.players.get(room.host_ws) if room.host_ws is not None else None
+    if host is not None:
+        host.host = True
+
+
+async def destroy_room(room: Room, reason: str) -> None:
+    if room.closed:
+        return
+    room_manager.remove_room(room)
+    task = room.loop_task
+    current = asyncio.current_task()
+    if task is not None and task is not current and not task.done():
+        task.cancel()
+    members = list(room.players.items()) + list(room.spectators.items())
+    payload = {
+        "type": "room_closed",
+        "room_no": room.number,
+        "room_name": room.name,
+        "reason": reason,
+    }
+    for ws, _player in members:
+        session = sessions.get(ws)
+        if session is not None and session.room is room:
+            session.room = None
+            session.player = None
+        try:
+            await _send(ws, payload)
+        except Exception:
+            pass
+    room.players.clear()
+    room.spectators.clear()
+    room.ai_players.clear()
+    room.ai_controllers.clear()
+    room.game = None
+    await broadcast_room_list()
+
+
+async def _remove_member_from_room(session: ClientSession) -> None:
+    room = session.room
+    if room is None:
+        return
+    player = room.spectators.pop(session.ws, None)
+    if player is None:
+        player = room.players.pop(session.ws, None)
+    session.room = None
+    session.player = None
+    if player is None:
+        return
+    if not player.spectator:
+        if room.status == "playing" and room.game is not None and player.ship_id:
+            ship = room.game.ships.get(player.ship_id)
+            if ship is not None and ship.alive:
+                ship.alive = False
+                ship.waypoints = []
+                ship.target_id = None
+                room.game._death_counter += 1
+                ship.death_order = room.game._death_counter
+        if room.host_ws == session.ws:
+            _promote_host(room)
+        if room.status != "playing" and not room.players:
+            await destroy_room(room, "empty")
+            return
+    if room.status != "playing":
+        room.touch()
+        await broadcast_lobby(room)
+    await broadcast_room_list()
 
 
 async def on_disconnect(ws) -> None:
-    spectator = room.spectators.pop(ws, None)
-    player = room.players.pop(ws, None)
-    if player is None:
-        if spectator is not None:
-            await broadcast_lobby()
+    session = sessions.pop(ws, None)
+    if session is not None:
+        await _remove_member_from_room(session)
+
+
+def _make_player(room: Room, msg: Dict[str, Any], ws) -> Player:
+    player = Player(
+        room.next_pid,
+        str(msg.get("name") or f"玩家{room.next_pid}")[:16],
+        _normalize_weapon(msg.get("weapon")),
+        ws,
+    )
+    _apply_loadout(player, _normalize_loadout(msg))
+    room.next_pid += 1
+    room.players[ws] = player
+    if room.host_ws is None:
+        room.host_ws = ws
+        player.host = True
+    return player
+
+
+async def _join_as_player(session: ClientSession, room: Room,
+                          msg: Dict[str, Any]) -> bool:
+    if room.status == "playing":
+        await _send_error(session.ws, "对局已经开始，只能观战", "room_playing")
+        return False
+    if len(_all_players(room)) >= room.target_count:
+        await _send_error(session.ws, "房间已满", "room_full")
+        return False
+    player = _make_player(room, msg, session.ws)
+    session.room = room
+    session.player = player
+    room.touch()
+    _sync_ai_players(room)
+    await _send(session.ws, {
+        "type": "welcome",
+        "player_id": player.id,
+        "is_host": player.host,
+        "room_no": room.number,
+        "room_name": room.name,
+    })
+    await broadcast_lobby(room)
+    if room.status == "waiting" and len(_all_players(room)) >= room.target_count:
+        start_game(room)
+    await broadcast_room_list()
+    return True
+
+
+async def _join_as_spectator(session: ClientSession, room: Room,
+                             msg: Dict[str, Any]) -> bool:
+    if len(room.spectators) >= SPECTATOR_LIMIT:
+        await _send_error(session.ws, "观战人数已满（20）", "spectator_full")
+        return False
+    spec = Player(
+        room.next_pid,
+        str(msg.get("name") or f"观众{room.next_pid}")[:16],
+        "battery", session.ws,
+    )
+    spec.spectator = True
+    room.next_pid += 1
+    room.spectators[session.ws] = spec
+    session.room = room
+    session.player = spec
+    room.touch()
+    await _send(session.ws, {
+        "type": "welcome",
+        "player_id": spec.id,
+        "is_host": False,
+        "spectator": True,
+        "room_no": room.number,
+        "room_name": room.name,
+    })
+    await _send_game_start(room, session.ws, None, spectator=True)
+    await broadcast_room_list()
+    return True
+
+
+async def _join_room(session: ClientSession, room: Room, msg: Dict[str, Any]) -> bool:
+    if room.status == "playing":
+        return await _join_as_spectator(session, room, msg)
+    return await _join_as_player(session, room, msg)
+
+
+async def _quick_join(session: ClientSession, msg: Dict[str, Any]) -> bool:
+    for room in room_manager.rooms.values():
+        if room.status != "playing" and len(_all_players(room)) < room.target_count:
+            return await _join_as_player(session, room, msg)
+    room = room_manager.create_room(str(msg.get("room_name") or ""))
+    if room is None:
+        await _send_error(session.ws, "服务器房间数已达上限", "max_rooms")
+        return False
+    return await _join_as_player(session, room, msg)
+
+
+async def _create_room(session: ClientSession, msg: Dict[str, Any]) -> None:
+    room = room_manager.create_room(str(msg.get("room_name") or ""))
+    if room is None:
+        await _send_error(session.ws, "服务器房间数已达上限", "max_rooms")
         return
-    if room.host_ws == ws:
-        room.host_ws = next(iter(room.players), None)
-        if room.host_ws is not None:
-            room.players[room.host_ws].host = True
-    if room.status == "playing" and room.game is not None and player.ship_id:
-        ship = room.game.ships.get(player.ship_id)
-        if ship is not None and ship.alive:
-            ship.alive = False
-            ship.waypoints = []
-            ship.target_id = None
-            room.game._death_counter += 1
-            ship.death_order = room.game._death_counter
-    await broadcast_lobby()
+    await _join_as_player(session, room, msg)
+
+
+async def _room_cleanup_loop() -> None:
+    while True:
+        for room in room_manager.expire_idle():
+            await destroy_room(room, "idle_timeout")
+        await asyncio.sleep(ROOM_CLEANUP_INTERVAL)
 
 
 async def handler(ws) -> None:
+    session = ClientSession(ws)
+    sessions[ws] = session
     try:
+        await _send(ws, _room_list_payload())
         async for raw in ws:
             try:
                 msg = json.loads(raw)
             except json.JSONDecodeError:
                 continue
+            if not isinstance(msg, dict):
+                continue
             mtype = msg.get("type")
-            if mtype == "join":
-                if (room.status == "waiting"
-                        and len(_all_players()) >= room.target_count):
-                    await _send(ws, {"type": "error", "message": "房间已满"})
+            if mtype == "list_rooms":
+                await _send(ws, _room_list_payload())
+                continue
+            if mtype == "search_room":
+                try:
+                    number = int(msg.get("room_no", -1))
+                except (TypeError, ValueError):
+                    number = -1
+                room = room_manager.get_room(number)
+                if room is None:
+                    await _send_error(ws, "未找到该房间", "room_not_found")
+                else:
+                    await _send(ws, {"type": "room_search_result",
+                                     "room": _room_summary(room)})
+                continue
+            if mtype in ("join", "quick_join"):
+                if session.room is None:
+                    await _quick_join(session, msg)
+                continue
+            if mtype == "create_room":
+                if session.room is None:
+                    await _create_room(session, msg)
+                else:
+                    await _send_error(ws, "请先离开当前房间", "already_in_room")
+                continue
+            if mtype == "join_room":
+                if session.room is not None:
+                    await _send_error(ws, "请先离开当前房间", "already_in_room")
                     continue
-                if room.status == "playing":
-                    full = len(_all_players()) >= room.target_count
-                    if msg.get("spectate") and full:
-                        # 满员且开局：接受观战连接
-                        if len(room.spectators) >= SPECTATOR_LIMIT:
-                            await _send(ws, {"type": "error", "message": "观战人数已满（20）"})
-                            continue
-                        spec = Player(
-                            room.next_pid,
-                            str(msg.get("name") or f"观众{room.next_pid}")[:16],
-                            "battery", ws,
-                        )
-                        spec.spectator = True
-                        room.next_pid += 1
-                        room.spectators[ws] = spec
-                        await _send(ws, {"type": "welcome",
-                                         "player_id": spec.id,
-                                         "is_host": False,
-                                         "spectator": True})
-                        await _send_game_start(ws, None, spectator=True)
-                        continue
-                    if msg.get("spectate"):
-                        await _send(ws, {"type": "error", "message": "对战中且未满员，无法观战"})
-                        continue
-                    await _send(ws, {"type": "error", "message": "对战中，暂时无法加入"})
-                    continue
-                player = Player(
-                    room.next_pid,
-                    str(msg.get("name") or f"玩家{room.next_pid}")[:16],
-                    _normalize_weapon(msg.get("weapon")),
-                    ws,
-                )
-                _apply_loadout(player, _normalize_loadout(msg))
-                room.next_pid += 1
-                room.players[ws] = player
-                if room.host_ws is None:
-                    room.host_ws = ws
-                    player.host = True
-                if room.status != "playing":
-                    _sync_ai_players()
-                await _send(ws, {"type": "welcome",
-                                 "player_id": player.id,
-                                 "is_host": player.host})
-                await broadcast_lobby()
-                if room.status == "waiting" and len(_all_players()) >= room.target_count:
-                    start_game()
-            elif mtype == "start":
+                try:
+                    number = int(msg.get("room_no", -1))
+                except (TypeError, ValueError):
+                    number = -1
+                room = room_manager.get_room(number)
+                if room is None:
+                    await _send_error(ws, "未找到该房间", "room_not_found")
+                else:
+                    await _join_room(session, room, msg)
+                continue
+            if mtype == "leave_room":
+                await _remove_member_from_room(session)
+                if session.room is None:
+                    await _send(ws, _room_list_payload())
+                continue
+            room = session.room
+            if room is None:
+                if mtype == "ping":
+                    await _send(ws, {"type": "pong", "t": msg.get("t")})
+                continue
+            if mtype == "start":
                 player = room.players.get(ws)
                 if player is not None and player.host and room.status in ("lobby", "waiting"):
                     try:
@@ -487,11 +775,14 @@ async def handler(ws) -> None:
                         room.target_count = 5
                     level = str(msg.get("cerberus_level", "off"))
                     room.cerberus_level = level if level in game.CERBERUS_LEVELS else "off"
-                    _sync_ai_players()
                     room.status = "waiting"
-                    if len(_all_players()) >= room.target_count:
-                        start_game()
-                    await broadcast_lobby()
+                    room.touch()
+                    _sync_ai_players(room)
+                    if len(_all_players(room)) >= room.target_count:
+                        start_game(room)
+                    else:
+                        await broadcast_lobby(room)
+                    await broadcast_room_list()
             elif mtype == "set_room_settings":
                 player = room.players.get(ws)
                 if player is not None and player.host and room.status != "playing":
@@ -501,10 +792,13 @@ async def handler(ws) -> None:
                         room.target_count = 5
                     level = str(msg.get("cerberus_level", "off"))
                     room.cerberus_level = level if level in game.CERBERUS_LEVELS else "off"
-                    _sync_ai_players()
-                    if room.status == "waiting" and len(_all_players()) >= room.target_count:
-                        start_game()
-                    await broadcast_lobby()
+                    room.touch()
+                    _sync_ai_players(room)
+                    if room.status == "waiting" and len(_all_players(room)) >= room.target_count:
+                        start_game(room)
+                    else:
+                        await broadcast_lobby(room)
+                    await broadcast_room_list()
             elif mtype == "set_ai_count":
                 player = room.players.get(ws)
                 if player is not None and player.host and room.status != "playing":
@@ -513,30 +807,36 @@ async def handler(ws) -> None:
                     except (TypeError, ValueError):
                         requested = 0
                     room.ai_count = max(0, min(7, requested))
-                    _sync_ai_players()
-                    if room.status == "waiting" and len(_all_players()) >= room.target_count:
-                        start_game()
-                    await broadcast_lobby()
+                    room.touch()
+                    _sync_ai_players(room)
+                    if room.status == "waiting" and len(_all_players(room)) >= room.target_count:
+                        start_game(room)
+                    else:
+                        await broadcast_lobby(room)
+                    await broadcast_room_list()
             elif mtype == "set_ai_template":
                 player = room.players.get(ws)
                 if player is not None and player.host and room.status != "playing":
                     room.ai_template = _normalize_loadout(msg)
-                    _sync_ai_players()
-                    await broadcast_lobby()
+                    room.touch()
+                    _sync_ai_players(room)
+                    await broadcast_lobby(room)
             elif mtype == "set_weapon":
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
                     player.weapon = _normalize_weapon(msg.get("weapon"))
                     player.weapon_variant = game.normalize_variant(
                         "weapon", player.weapon, msg.get("variant"))
-                    await broadcast_lobby()
+                    room.touch()
+                    await broadcast_lobby(room)
             elif mtype == "set_shield":
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
                     player.shield = _normalize_shield(msg.get("shield"))
                     player.shield_variant = game.normalize_variant(
                         "shield", player.shield, msg.get("variant"))
-                    await broadcast_lobby()
+                    room.touch()
+                    await broadcast_lobby(room)
             elif mtype == "set_module":
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
@@ -549,8 +849,8 @@ async def handler(ws) -> None:
                         modules = list(player.combat_modules)
                         variants = list(player.combat_module_variants)
                         if module:
-                            for i, m in enumerate(modules):
-                                if m == module:
+                            for i, existing in enumerate(modules):
+                                if existing == module:
                                     modules[i] = ""
                                     variants[i] = "none"
                         modules[slot] = module
@@ -558,7 +858,8 @@ async def handler(ws) -> None:
                             "combat", module, msg.get("variant"))
                         player.combat_modules = modules
                         player.combat_module_variants = variants
-                        await broadcast_lobby()
+                        room.touch()
+                        await broadcast_lobby(room)
             elif mtype == "set_drone_module":
                 player = room.players.get(ws)
                 if player is not None and room.status != "playing":
@@ -571,8 +872,8 @@ async def handler(ws) -> None:
                         drones = list(player.drone_modules)
                         variants = list(player.drone_module_variants)
                         if module:
-                            for i, d in enumerate(drones):
-                                if d == module:
+                            for i, existing in enumerate(drones):
+                                if existing == module:
                                     drones[i] = ""
                                     variants[i] = "none"
                         drones[slot] = module
@@ -580,7 +881,8 @@ async def handler(ws) -> None:
                             "drone", module, msg.get("variant"))
                         player.drone_modules = drones
                         player.drone_module_variants = variants
-                        await broadcast_lobby()
+                        room.touch()
+                        await broadcast_lobby(room)
             elif mtype in ("cmd", "pending", "activate_shield", "activate_weapon",
                            "toggle_chain_mode",
                            "activate_module", "set_teleport_target", "cancel_teleport",
@@ -601,9 +903,11 @@ async def handler(ws) -> None:
 
 
 async def main() -> None:
+    cleanup_task = asyncio.create_task(_room_cleanup_loop())
     async with websockets.serve(handler, "0.0.0.0", PORT,
                                 process_request=process_request):
-        print(f"READY http+ws://0.0.0.0:{PORT}", flush=True)
+        print(f"READY http+ws://0.0.0.0:{PORT} max_rooms={room_manager.max_rooms}",
+              flush=True)
         await asyncio.Future()
 
 

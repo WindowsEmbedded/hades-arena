@@ -1,5 +1,5 @@
 import { Connection } from './net.js';
-import { Lobby, LobbyLoadout } from './lobby.js';
+import { Lobby, LobbyLoadout, RoomListState, RoomSummary } from './lobby.js';
 import { GameScreen, MapInfo } from './game.js';
 
 declare global {
@@ -33,6 +33,21 @@ let myId = 0;
 let game: GameScreen | null = null;
 let gameOverShown = false;
 let spectating = false;
+let inRoom = false;
+let roomClosed = false;
+
+function loadoutPayload(loadout: LobbyLoadout): Record<string, unknown> {
+  return {
+    weapon: loadout.weapon,
+    weapon_variant: loadout.weaponVariant,
+    shield: loadout.shield,
+    shield_variant: loadout.shieldVariant,
+    combat_modules: loadout.combatModules,
+    combat_module_variants: loadout.combatModuleVariants,
+    drone_modules: loadout.droneModules,
+    drone_module_variants: loadout.droneModuleVariants,
+  };
+}
 
 const lobby = new Lobby(document, {
   autojoin,
@@ -41,21 +56,32 @@ const lobby = new Lobby(document, {
   defaultShield: params.get('shield') || 'none',
   onConnect: (url: string, name: string, loadout: LobbyLoadout) => {
     openConnection(url, () => {
-      conn!.send({
-        type: 'join', name,
-        weapon: loadout.weapon, weapon_variant: loadout.weaponVariant,
-        shield: loadout.shield, shield_variant: loadout.shieldVariant,
-        combat_modules: loadout.combatModules,
-        combat_module_variants: loadout.combatModuleVariants,
-        drone_modules: loadout.droneModules,
-        drone_module_variants: loadout.droneModuleVariants,
-      });
+      lobby.setConnected(true);
+      conn!.send({ type: 'list_rooms' });
+      if (autojoin) {
+        conn!.send({ type: 'quick_join', name, ...loadoutPayload(loadout) });
+      }
     });
   },
-  onSpectate: (url, name) => {
-    openConnection(url, () => {
-      conn!.send({ type: 'join', name, spectate: true });
+  onCreateRoom: (roomName: string, loadout: LobbyLoadout) => {
+    conn?.send({
+      type: 'create_room',
+      name: lobby.playerNameValue(),
+      room_name: roomName,
+      ...loadoutPayload(loadout),
     });
+  },
+  onJoinRoom: (roomNo: number, loadout: LobbyLoadout) => conn?.send({
+    type: 'join_room',
+    room_no: roomNo,
+    name: lobby.playerNameValue(),
+    ...loadoutPayload(loadout),
+  }),
+  onSearchRoom: (roomNo: number) => conn?.send({ type: 'search_room', room_no: roomNo }),
+  onRefreshRooms: () => conn?.send({ type: 'list_rooms' }),
+  onLeaveRoom: () => {
+    inRoom = false;
+    conn?.send({ type: 'leave_room' });
   },
   onStart: (count, cerberusLevel) => conn?.send({ type: 'start', player_count: count, cerberus_level: cerberusLevel }),
   onRoomSettings: (count, cerberusLevel) => conn?.send({
@@ -71,21 +97,32 @@ const lobby = new Lobby(document, {
     drone_modules: template.droneModules,
     drone_module_variants: template.droneModuleVariants,
   }),
-  onWeaponChange: (weapon, variant) => conn?.send({ type: 'set_weapon', weapon, variant }),
-  onShieldChange: (shield, variant) => conn?.send({ type: 'set_shield', shield, variant }),
-  onModuleChange: (slot, module, variant) => conn?.send({ type: 'set_module', slot, module, variant }),
-  onDroneChange: (slot, module, variant) => conn?.send({ type: 'set_drone_module', slot, module, variant }),
+  onWeaponChange: (weapon, variant) => {
+    if (inRoom) conn?.send({ type: 'set_weapon', weapon, variant });
+  },
+  onShieldChange: (shield, variant) => {
+    if (inRoom) conn?.send({ type: 'set_shield', shield, variant });
+  },
+  onModuleChange: (slot, module, variant) => {
+    if (inRoom) conn?.send({ type: 'set_module', slot, module, variant });
+  },
+  onDroneChange: (slot, module, variant) => {
+    if (inRoom) conn?.send({ type: 'set_drone_module', slot, module, variant });
+  },
   onTestWindow: (weapon) => window.electronAPI?.openTestWindow('', weapon),
 });
 
 function openConnection(url: string, onOpenSend: () => void): void {
+  conn?.close();
   conn = new Connection(url);
   conn.onOpen = onOpenSend;
   conn.onClose = () => {
     lobby.setConnecting(false);
+    lobby.setConnected(false);
     if (!game) lobby.setStatus('连接已断开');
   };
   conn.onError = () => {
+    lobby.setConnecting(false);
     lobby.setStatus('无法连接服务器，请确认服务已启动');
   };
   conn.onMessage = handleMessage;
@@ -97,14 +134,23 @@ function handleMessage(raw: unknown): void {
     case 'welcome':
       myId = Number(msg.player_id);
       lobby.setMyId(myId);
+      inRoom = true;
+      if (msg.room_no) {
+        lobby.enterRoom(Number(msg.room_no), String(msg.room_name || `房间 ${msg.room_no}`));
+      }
+      break;
+    case 'room_list':
+      lobby.renderRoomList(msg as unknown as RoomListState);
+      if (!inRoom && !gameOverShown && msg.rooms) {
+        lobby.setStatus('请选择房间，或输入房间号搜索');
+      }
+      break;
+    case 'room_search_result':
+      lobby.showSearchResult((msg as { room: RoomSummary }).room);
       break;
     case 'lobby_state':
       if (gameOverShown) break;
-      if (game && msg.status === 'lobby') {
-        game.hide();
-        game = null;
-        lobby.show();
-      }
+      inRoom = true;
       lobby.render(msg as never);
       break;
     case 'game_start':
@@ -119,18 +165,26 @@ function handleMessage(raw: unknown): void {
       }>);
       game?.showGameOver(ranking);
       gameOverShown = true;
-      // 观战者结束时可选择留在对局（继续观看下一局）或返回大厅
       const stayBtn = document.getElementById('stayBtn') as HTMLButtonElement | null;
-      if (stayBtn) {
-        stayBtn.style.display = spectating ? 'block' : 'none';
-        stayBtn.onclick = () => { game?.hideGameOver(); };
+      if (stayBtn) stayBtn.style.display = 'none';
+      break;
+    }
+    case 'room_closed': {
+      inRoom = false;
+      roomClosed = true;
+      const reason = String(msg.reason || '');
+      const message = reason === 'match_finished' ? '对局结束，房间已关闭'
+        : reason === 'idle_timeout' ? '房间长时间未开局，已自动关闭'
+          : '房间已关闭';
+      if (!gameOverShown) {
+        lobby.showRoomBrowser(message);
+        lobby.show();
       }
+      conn?.send({ type: 'list_rooms' });
       break;
     }
     case 'error':
-      // 例如「对战中，暂时无法加入」「观战人数已满」等提示
-      lobby.setStatus(String(msg.message || '服务器错误'));
-      conn?.close();
+      lobby.showError(String(msg.message || '服务器错误'), String(msg.code || ''));
       break;
     default:
       break;
@@ -139,13 +193,10 @@ function handleMessage(raw: unknown): void {
 
 function startGame(info: GameStartInfo): void {
   gameOverShown = false;
+  roomClosed = false;
   spectating = !!info.spectator;
   lobby.hide();
-  if (game) {
-    // 观战者选择「留在对局」后，服务器开启下一局：复用画面继续观看
-    game.reset({ map: info.map, players: info.players, matchDuration: info.match_duration });
-    return;
-  }
+  if (game) game.hide();
   game = new GameScreen(document, {
     map: info.map,
     myShipId: info.your_ship,  // 观战者为 null：无己方舰船视角
@@ -153,7 +204,21 @@ function startGame(info: GameStartInfo): void {
     players: info.players,
     matchDuration: info.match_duration,
     send: (o) => conn?.send(o),
+    onReturnToRooms: returnToRoomList,
   });
   game.show();
   game.start();
+}
+
+function returnToRoomList(): void {
+  game?.hide();
+  game = null;
+  gameOverShown = false;
+  spectating = false;
+  inRoom = false;
+  const message = roomClosed ? '对局结束，请选择或创建新房间' : '已返回房间列表';
+  roomClosed = false;
+  lobby.showRoomBrowser(message);
+  lobby.show();
+  conn?.send({ type: 'list_rooms' });
 }

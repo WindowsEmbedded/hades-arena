@@ -455,6 +455,7 @@ export class GameScreen {
   private allyBaseRed: HTMLCanvasElement | null = null;
   private allyRingBlue: HTMLCanvasElement | null = null;
   private allyRingRed: HTMLCanvasElement | null = null;
+  private onReturnToRooms: () => void;
 
   constructor(doc: Document, opts: {
     map: MapInfo;
@@ -463,6 +464,7 @@ export class GameScreen {
     players: PlayerInfo[];
     matchDuration: number;
     send: (o: unknown) => void;
+    onReturnToRooms: () => void;
   }) {
     this.canvas = doc.getElementById('cv') as HTMLCanvasElement;
     this.ctx = this.canvas.getContext('2d')!;
@@ -470,6 +472,7 @@ export class GameScreen {
     this.myShipId = opts.myShipId;
     this.spectator = !!opts.spectator;
     this.send = opts.send;
+    this.onReturnToRooms = opts.onReturnToRooms;
     this.totalPlayers = opts.players.length;
     this.timeLeft = opts.matchDuration;
     this.remaining = opts.players.length;
@@ -1977,7 +1980,8 @@ export class GameScreen {
       this.rankingEl.appendChild(div);
     }
     this.overlayEl.hidden = false;
-    document.getElementById('backBtn')!.addEventListener('click', () => location.reload());
+    const back = document.getElementById('backBtn') as HTMLButtonElement;
+    back.onclick = () => this.onReturnToRooms();
   }
 
   /** 观战者选择「留在对局」：关闭结束面板，停留在游戏画面。 */
