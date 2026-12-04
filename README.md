@@ -62,10 +62,11 @@ npm start                           # 构建前端并启动：Python 服务器 +
 
 ## 打包发行
 
+- 使用统一 Docker 工具链构建 Android、Linux、Windows：`npm run docker:all`。
 - 一次生成全部五个产物：`npm run dist:all`，最终文件统一写入 `dist/release/`。
 - 服务端单文件：Linux `npm run dist:server`（ELF）、Windows `npm run dist:server:win`（wine 交叉构建 .exe）。
-- 桌面客户端：`npm run dist:linux`（AppImage）、`npm run dist:win`（portable exe，建议在 Windows 上构建）。
-- Android APK：`npm run dist:android`（需 JDK 17+ 与 Android SDK）。
+- 桌面客户端：`npm run dist:linux`（AppImage）、`npm run dist:win`（portable exe）。
+- Android APK：`npm run dist:android`（需 JDK 21+ 与 Android SDK）。
 - 详见 [BUILD.md](BUILD.md) 与 [ANDROID.md](ANDROID.md)。
 
 ## 测试

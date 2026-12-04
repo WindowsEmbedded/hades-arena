@@ -21,16 +21,25 @@
 - 左下角“详情”按钮 = F1（需先选中目标），右下角“范围”按钮 = 按住 Alt 显示全场攻击范围
 - “启航/确认/取消”按钮 = F2 / 确认 / ESC（F3）
 
-## 方式二：打包成 APK（可选，用 Capacitor）
+## 方式二：打包成 APK（推荐使用 Docker）
 
-在电脑上（需要 Node.js、JDK 17+ 和 Android Studio / Android SDK）：
+项目提供三端构建镜像，不需要在本机安装 Android Studio：
+
+```bash
+npm run docker:android
+```
+
+APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`。镜像使用 JDK 21、Android SDK Platform 37、Build Tools 36，并缓存 Gradle/npm 下载。
+
+## 方式三：本机构建 APK（Capacitor）
+
+在电脑上（需要 Node.js、JDK 21+ 和 Android SDK Platform 37 / Build Tools 36）：
 ```bash
 npm run dist:android   # 自动安装 Capacitor、生成 android/ 工程并构建 app-debug.apk
 ```
 - APK 输出：`android/app/build/outputs/apk/debug/app-debug.apk`
 - 首次后如需修改原生工程可 `npx cap open android` 用 Android Studio 打开。
-- 连局域网服务器前，在 `android/app/src/main/AndroidManifest.xml` 的 `<application>` 里加：
-  `android:usesCleartextTraffic="true"`（否则 Android 9+ 默认禁止 ws:// 明文连接）。
+- 构建脚本会在生成的 `AndroidManifest.xml` 中自动启用 `android:usesCleartextTraffic="true"`，用于连接局域网明文 `ws://`。
 
 对战仍需要一个运行 Python 服务器的电脑（或公网服务器），手机端连接它的 `ws://IP:8765`。
 

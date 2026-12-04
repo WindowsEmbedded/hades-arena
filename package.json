@@ -16,9 +16,18 @@
     "dist:android": "npm run gen:icons && node scripts/build-android.mjs",
     "dist:server:win": "npm run gen:icons && node scripts/build-server-win.mjs",
     "dist:all": "node scripts/build-all.mjs",
-    "gen:icons": "node scripts/gen-icons.mjs"
+    "gen:icons": "node scripts/gen-icons.mjs",
+    "docker:toolchain": "docker build -f docker/Dockerfile -t hades-build-toolchain:latest docker",
+    "docker:build": "node scripts/docker-build.mjs",
+    "docker:android": "node scripts/docker-build.mjs android",
+    "docker:linux": "node scripts/docker-build.mjs linux",
+    "docker:windows": "node scripts/docker-build.mjs windows",
+    "docker:all": "node scripts/docker-build.mjs all"
   },
   "devDependencies": {
+    "@capacitor/android": "^9.0.0",
+    "@capacitor/cli": "^9.0.0",
+    "@capacitor/core": "^9.0.0",
     "electron": "^43.4.0",
     "electron-builder": "^26.15.3",
     "typescript": "^7.0.2"
