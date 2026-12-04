@@ -394,7 +394,12 @@ export class Lobby {
 
   private usedByOtherSlot(def: SlotDef, key: string): boolean {
     if (!key || (def.kind !== 'combat' && def.kind !== 'drone')) return false;
-    const values = def.kind === 'combat' ? this.combatKeys : this.droneKeys;
+    // Player and AI templates have independent loadouts. Duplicate detection
+    // must inspect the loadout currently being edited, otherwise a module
+    // selected by the player incorrectly disables the same AI template slot.
+    const values = this.editingAI
+      ? (def.kind === 'combat' ? this.aiCombatKeys : this.aiDroneKeys)
+      : (def.kind === 'combat' ? this.combatKeys : this.droneKeys);
     return values.some((v, i) => i !== def.index && v === key);
   }
 
