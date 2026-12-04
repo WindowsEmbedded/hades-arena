@@ -179,6 +179,8 @@ function handleMessage(raw: unknown): void {
         : reason === 'idle_timeout' ? '房间长时间未开局，已自动关闭'
           : '房间已关闭';
       if (!gameOverShown) {
+        game?.hide();
+        game = null;
         lobby.showRoomBrowser(message);
         lobby.show();
       }
@@ -213,6 +215,10 @@ function startGame(info: GameStartInfo): void {
 }
 
 function returnToRoomList(): void {
+  // Normally the room has already closed. If this is called while the room is
+  // still active (for example from a stale overlay), explicitly detach first
+  // so the server and client cannot disagree about room membership.
+  const leaveCurrentRoom = inRoom && !roomClosed;
   game?.hide();
   game = null;
   gameOverShown = false;
@@ -222,5 +228,6 @@ function returnToRoomList(): void {
   roomClosed = false;
   lobby.showRoomBrowser(message);
   lobby.show();
+  if (leaveCurrentRoom) conn?.send({ type: 'leave_room' });
   conn?.send({ type: 'list_rooms' });
 }

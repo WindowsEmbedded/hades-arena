@@ -504,6 +504,13 @@ export class GameScreen {
     this.detailPanelEl = doc.getElementById('detailPanel') as HTMLDivElement;
     this.hintEl = doc.getElementById('hint') as HTMLDivElement;
 
+    // Overlay and ranking elements are shared by every GameScreen instance.
+    // Clear a previous match's result before this new match becomes visible.
+    this.overlayEl.hidden = true;
+    this.rankingEl.replaceChildren();
+    const backBtn = doc.getElementById('backBtn') as HTMLButtonElement | null;
+    if (backBtn) backBtn.onclick = null;
+
     this.inspected = opts.myShipId ? { kind: 'ship', id: opts.myShipId } : null;
 
     this.sailBtnEl.addEventListener('click', () => {
@@ -645,6 +652,7 @@ export class GameScreen {
   }
 
   show(): void {
+    this.overlayEl.hidden = true;
     document.getElementById('game')!.style.display = 'block';
   }
 
@@ -655,6 +663,7 @@ export class GameScreen {
 
   hide(): void {
     this.stop();
+    this.overlayEl.hidden = true;
     document.getElementById('game')!.style.display = 'none';
   }
 
